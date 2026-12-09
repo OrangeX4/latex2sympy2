@@ -6,4 +6,4 @@ x = Symbol('x', real=True)
 
 
 def test_overline():
-    assert_equal("\\frac{\\sin(x)}{\\overline{x}_n}", sin(x) / Symbol('xbar_n', real=True))
+    assert_equal("\\frac{\\sin(x)}{\\overline{x}_n}", sin(x) / Symbol(r'\overline{x}_n', real=True))

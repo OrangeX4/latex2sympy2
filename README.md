@@ -1,6 +1,6 @@
 ![Logo](https://picgo-1258602555.cos.ap-nanjing.myqcloud.com/icon.png)
 
-# [latex2sympy2](https://github.com/OrangeX4/latex2sympy)
+# [latex2sympy2](https://github.com/OrangeX4/latex2sympy2)
 
 ## About
 
@@ -186,11 +186,30 @@ set_real(False)
 ```
 
 
+## Parser conventions
+
+The parser keeps assignment and equality separate: `x = 2` assigns a value, while
+`x == 2` or `x \equiv 2` creates a SymPy equation. Compound assignments, such
+as `x^2 = 4`, return a list of solution equations. This is the existing calculator
+API, not a general-purpose answer-normalization policy.
+
+Accented symbols retain their LaTeX spelling as their SymPy names, for example
+`Symbol(r"\overline{x}")`. Both `\binom{n}{k}` and TeX's
+`{n \choose k}` notation are supported. Fractions and products may be unevaluated
+SymPy expressions; use `simplify` or `.doit()` if evaluation is desired.
+
+For development, install the package and run the full test suite:
+
+```sh
+python -m pip install -e . pytest
+python -m pytest -q
+```
+
 ## Contributing
 
-If you want to add a new grammar, you can fork the code from [OrangeX4/latex2sympy](https://github.com/OrangeX4/latex2sympy).
+If you want to add a new grammar, you can fork the code from [OrangeX4/latex2sympy](https://github.com/OrangeX4/latex2sympy2).
 
 * To modify parser grammar, view the existing structure in `PS.g4`.
-* To modify the action associated with each grammar, look into `latex2sympy.py`.
+* To modify the action associated with each grammar, look into `latex2sympy2.py`.
 
 Contributors are welcome! Feel free to open a pull request or an issue.
