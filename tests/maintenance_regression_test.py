@@ -39,3 +39,36 @@ def test_differential_does_not_corrupt_variable_table():
 def test_sympy_matrix_variable_value():
     value = sympy.Matrix([1, 2])
     assert latex2sympy(r"\variable{v}", {"v": value}) == value
+
+
+def test_escaped_dollar_currency():
+    assert latex2sympy(r"\$1,000.00") == 1000
+    assert latex2sympy("$42$") == 42
+
+
+def test_derivative_operator_applies_to_expression():
+    result = latex2sympy(r"\frac{d}{dx} x^2")
+    assert isinstance(result, sympy.Derivative)
+    assert result.doit() == 2 * result.variables[0]
+
+
+def test_derivative_operator_requires_operand():
+    with pytest.raises(Exception, match="Expected expression"):
+        latex2sympy(r"\frac{d}{dx}")
+
+
+def test_assignment_and_equation_remain_distinct():
+    set_variances({})
+    try:
+        assert latex2sympy("x=2") == 2
+        assert latex2sympy("x==2").func is sympy.Eq
+        solutions = latex2sympy("x^2=4")
+        assert isinstance(solutions, list)
+        assert {eq.rhs for eq in solutions} == {-2, 2}
+    finally:
+        set_variances({})
+
+
+@pytest.mark.parametrize("source", [r"\emptyset", r"\varnothing"])
+def test_empty_set_is_a_set_not_an_identifier(source):
+    assert latex2sympy(source) is sympy.S.EmptySet

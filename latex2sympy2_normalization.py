@@ -22,7 +22,7 @@ def normalize_latex(text: str) -> str:
     # Remove \quad
     text = text.replace(r'\quad', ' ', -1).replace(r'\qquad', ' ', -1).replace(r'~', ' ', -1).replace(r'\,', ' ', -1)
     # Remove $
-    text = text.replace(r'$', ' ', -1)
+    text = re.sub(r'(?<!\\)\$', ' ', text)
     # Explicitly sized delimiters are presentation-only; retain the delimiter.
     # Unlike dynamic left/right delimiters, these do not need a matched pair.
     text = re.sub(r"\\(?:big|Big|bigg|Bigg)[lrm]?(?=\s*[()\[\]|])", "", text)

@@ -446,11 +446,22 @@ def convert_unary(unary):
         return convert_postfix_list(postfix)
 
 
+class _DerivativeOperator:
+    def __init__(self, variable):
+        self.variable = variable
+
+
 def convert_postfix_list(arr, i=0):
     if i >= len(arr):
         raise Exception("Index out of bounds")
 
     res = convert_postfix(arr[i])
+
+    if isinstance(res, _DerivativeOperator):
+        if i == len(arr) - 1:
+            raise Exception("Expected expression for derivative")
+        expr = convert_postfix_list(arr, i + 1)
+        return sympy.Derivative(expr, res.variable)
 
     if isinstance(res, sympy.Expr) or isinstance(res, sympy.Matrix) or res is sympy.S.EmptySet:
         if i == len(arr) - 1:
@@ -465,13 +476,8 @@ def convert_postfix_list(arr, i=0):
                 return mul_flat(res, rh)
     elif isinstance(res, tuple) or isinstance(res, list) or isinstance(res, dict):
         return res
-    else:  # must be derivative
-        wrt = res[0]
-        if i == len(arr) - 1:
-            raise Exception("Expected expression for derivative")
-        else:
-            expr = convert_postfix_list(arr, i + 1)
-            return sympy.Derivative(expr, wrt)
+    else:
+        raise TypeError(f"Unexpected postfix result: {type(res).__name__}")
 
 
 def do_subs(expr, at):
@@ -498,7 +504,7 @@ def convert_postfix(postfix):
     exp = convert_exp(exp_nested)
     for op in postfix.postfix_op():
         if op.BANG():
-            if isinstance(exp, list):
+            if isinstance(exp, _DerivativeOperator):
                 raise Exception("Cannot apply postfix to derivative")
             exp = sympy.factorial(exp, evaluate=False)
         elif op.eval_at():
@@ -536,7 +542,7 @@ def convert_exp(exp):
 
     if exp_nested:
         base = convert_exp(exp_nested)
-        if isinstance(base, list):
+        if isinstance(base, _DerivativeOperator):
             raise Exception("Cannot raise derivative to power")
         if exp.atom():
             exponent = convert_atom(exp.atom())
@@ -590,6 +596,8 @@ def convert_atom(atom):
             atom_text = atom_expr.GREEK_CMD().getText()[1:].strip()
         elif atom_expr.OTHER_SYMBOL_CMD():
             atom_text = atom_expr.OTHER_SYMBOL_CMD().getText().strip()
+            if atom_text in (r'\emptyset', r'\varnothing'):
+                return sympy.S.EmptySet
         elif atom_expr.accent():
             atom_accent = atom_expr.accent()
             # get name for accent
@@ -751,11 +759,11 @@ def convert_frac(frac):
         if (diff_op and frac.upper.start == frac.upper.stop and
             frac.upper.start.type == PSLexer.LETTER_NO_E and
                 frac.upper.start.text == 'd'):
-            return [wrt]
+            return _DerivativeOperator(wrt)
         elif (partial_op and frac.upper.start == frac.upper.stop and
               frac.upper.start.type == PSLexer.SYMBOL and
               frac.upper.start.text == '\\partial'):
-            return [wrt]
+            return _DerivativeOperator(wrt)
         upper_text = rule2text(frac.upper)
 
         expr_top = None
