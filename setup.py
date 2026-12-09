@@ -39,6 +39,7 @@ setup(
     py_modules=['asciimath_printer', 'latex2sympy2', 'latex2sympy2_normalization'],
     install_requires=[
         'sympy>=1.4',
+        'mpmath>=1.3.0',
         'antlr4-python3-runtime==4.11.1'
     ],
 )
