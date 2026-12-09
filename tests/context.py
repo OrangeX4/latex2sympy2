@@ -1,5 +1,6 @@
-from sympy import simplify, srepr, Add, Mul, Pow, Rational, pi, sqrt, Symbol
-from latex2sympy.latex2sympy2 import latex2sympy as process_sympy
+from sympy import simplify, srepr, Add, Mul, Pow, Rational, pi, sqrt, Symbol, floor, ceiling
+from latex2sympy2 import latex2sympy as process_sympy, set_real
+set_real(True)
 import sys
 import os
 sys.path.insert(0, os.path.abspath(os.path.join(os.path.dirname(__file__), '..')))
@@ -64,6 +65,11 @@ def get_simple_examples(func):
 
 def compare(actual, expected, symbolically=False):
     if symbolically:
+        # SymPy's floor/ceiling simplification of an unevaluated cancellation
+        # (e.g. floor(2*y-y-y)) depends on expression ordering. Normalize its
+        # argument before testing mathematical equality, not tree identity.
+        if getattr(actual, 'func', None) in (floor, ceiling):
+            actual = actual.func(simplify(actual.args[0]))
         assert simplify(actual - expected) == 0
     else:
         actual_exp_tree = srepr(actual)

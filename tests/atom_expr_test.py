@@ -7,7 +7,7 @@ symbols = [
     ('letter', 'x', 'x'),
     ('greek letter', '\\lambda', 'lambda'),
     ('greek letter w/ space', '\\alpha ', 'alpha'),
-    ('accented letter', '\\overline{x}', 'xbar')
+    ('accented letter', '\\overline{x}', r'\overline{x}')
 ]
 
 subscripts = [

@@ -1,7 +1,11 @@
 import sympy
-import re
 from sympy import matrix_symbols, simplify, factor, expand, apart, expand_trig
 from antlr4 import InputStream, CommonTokenStream
+
+try:
+    from latex2sympy2_normalization import normalize_latex
+except ImportError:
+    from .latex2sympy2_normalization import normalize_latex
 from antlr4.error.ErrorListener import ErrorListener
 
 try:
@@ -52,22 +56,7 @@ def latex2sympy(sympy: str, variable_values={}):
         frac_type = r'\dfrac'
     if sympy.find(r'\tfrac') != -1:
         frac_type = r'\tfrac'
-    sympy = sympy.replace(r'\dfrac', r'\frac')
-    sympy = sympy.replace(r'\tfrac', r'\frac')
-    # Translate Transpose
-    sympy = sympy.replace(r'\mathrm{T}', 'T', -1)
-    # Translate Derivative
-    sympy = sympy.replace(r'\mathrm{d}', 'd', -1).replace(r'{\rm d}', 'd', -1)
-    # Translate Matrix
-    sympy = sympy.replace(r'\left[\begin{matrix}', r'\begin{bmatrix}', -1).replace(r'\end{matrix}\right]', r'\end{bmatrix}', -1)
-    # Translate Permutation
-    sympy = re.sub(r"\(([a-zA-Z0-9+\-*/\\ ]+?)\)_{([a-zA-Z0-9+\-*/\\ ]+?)}", r"\\frac{(\1)!}{((\1)-(\2))!}", sympy)
-    # Remove \displaystyle
-    sympy = sympy.replace(r'\displaystyle', ' ', -1)
-    # Remove \quad
-    sympy = sympy.replace(r'\quad', ' ', -1).replace(r'\qquad', ' ', -1).replace(r'~', ' ', -1).replace(r'\,', ' ', -1)
-    # Remove $
-    sympy = sympy.replace(r'$', ' ', -1)
+    sympy = normalize_latex(sympy)
 
     # variable values
     global VARIABLE_VALUES
@@ -457,11 +446,22 @@ def convert_unary(unary):
         return convert_postfix_list(postfix)
 
 
+class _DerivativeOperator:
+    def __init__(self, variable):
+        self.variable = variable
+
+
 def convert_postfix_list(arr, i=0):
     if i >= len(arr):
         raise Exception("Index out of bounds")
 
     res = convert_postfix(arr[i])
+
+    if isinstance(res, _DerivativeOperator):
+        if i == len(arr) - 1:
+            raise Exception("Expected expression for derivative")
+        expr = convert_postfix_list(arr, i + 1)
+        return sympy.Derivative(expr, res.variable)
 
     if isinstance(res, sympy.Expr) or isinstance(res, sympy.Matrix) or res is sympy.S.EmptySet:
         if i == len(arr) - 1:
@@ -476,13 +476,8 @@ def convert_postfix_list(arr, i=0):
                 return mul_flat(res, rh)
     elif isinstance(res, tuple) or isinstance(res, list) or isinstance(res, dict):
         return res
-    else:  # must be derivative
-        wrt = res[0]
-        if i == len(arr) - 1:
-            raise Exception("Expected expression for derivative")
-        else:
-            expr = convert_postfix_list(arr, i + 1)
-            return sympy.Derivative(expr, wrt)
+    else:
+        raise TypeError(f"Unexpected postfix result: {type(res).__name__}")
 
 
 def do_subs(expr, at):
@@ -509,7 +504,7 @@ def convert_postfix(postfix):
     exp = convert_exp(exp_nested)
     for op in postfix.postfix_op():
         if op.BANG():
-            if isinstance(exp, list):
+            if isinstance(exp, _DerivativeOperator):
                 raise Exception("Cannot apply postfix to derivative")
             exp = sympy.factorial(exp, evaluate=False)
         elif op.eval_at():
@@ -547,7 +542,7 @@ def convert_exp(exp):
 
     if exp_nested:
         base = convert_exp(exp_nested)
-        if isinstance(base, list):
+        if isinstance(base, _DerivativeOperator):
             raise Exception("Cannot raise derivative to power")
         if exp.atom():
             exponent = convert_atom(exp.atom())
@@ -601,6 +596,8 @@ def convert_atom(atom):
             atom_text = atom_expr.GREEK_CMD().getText()[1:].strip()
         elif atom_expr.OTHER_SYMBOL_CMD():
             atom_text = atom_expr.OTHER_SYMBOL_CMD().getText().strip()
+            if atom_text in (r'\emptyset', r'\varnothing'):
+                return sympy.S.EmptySet
         elif atom_expr.accent():
             atom_accent = atom_expr.accent()
             # get name for accent
@@ -685,8 +682,8 @@ def convert_atom(atom):
         except (TypeError, ValueError):
             return sympy.Number(s)
     elif atom.DIFFERENTIAL():
-        var = get_differential_var(atom.DIFFERENTIAL())
-        return sympy.Symbol('d' + var.name, real=is_real)
+        vari = get_differential_var(atom.DIFFERENTIAL())
+        return sympy.Symbol('d' + vari.name, real=is_real)
     elif atom.mathit():
         text = rule2text(atom.mathit().mathit_text())
         return sympy.Symbol(text, real=is_real)
@@ -704,7 +701,7 @@ def convert_atom(atom):
         # replace the variable for already known variable values
         if name in VARIABLE_VALUES:
             # if a sympy class
-            if isinstance(VARIABLE_VALUES[name], tuple(sympy.core.all_classes)):
+            if isinstance(VARIABLE_VALUES[name], (sympy.Basic, sympy.MatrixBase)):
                 symbol = VARIABLE_VALUES[name]
 
             # if NOT a sympy class
@@ -762,11 +759,11 @@ def convert_frac(frac):
         if (diff_op and frac.upper.start == frac.upper.stop and
             frac.upper.start.type == PSLexer.LETTER_NO_E and
                 frac.upper.start.text == 'd'):
-            return [wrt]
+            return _DerivativeOperator(wrt)
         elif (partial_op and frac.upper.start == frac.upper.stop and
               frac.upper.start.type == PSLexer.SYMBOL and
               frac.upper.start.text == '\\partial'):
-            return [wrt]
+            return _DerivativeOperator(wrt)
         upper_text = rule2text(frac.upper)
 
         expr_top = None
@@ -1035,13 +1032,13 @@ def handle_sum_or_prod(func, name):
 def handle_limit(func):
     sub = func.limit_sub()
     if sub.LETTER_NO_E():
-        var = sympy.Symbol(sub.LETTER_NO_E().getText(), real=is_real)
+        vari = sympy.Symbol(sub.LETTER_NO_E().getText(), real=is_real)
     elif sub.GREEK_CMD():
-        var = sympy.Symbol(sub.GREEK_CMD().getText()[1:].strip(), real=is_real)
+        vari = sympy.Symbol(sub.GREEK_CMD().getText()[1:].strip(), real=is_real)
     elif sub.OTHER_SYMBOL_CMD():
-        var = sympy.Symbol(sub.OTHER_SYMBOL_CMD().getText().strip(), real=is_real)
+        vari = sympy.Symbol(sub.OTHER_SYMBOL_CMD().getText().strip(), real=is_real)
     else:
-        var = sympy.Symbol('x', real=is_real)
+        vari = sympy.Symbol('x', real=is_real)
     if sub.SUB():
         direction = "-"
     else:
@@ -1049,7 +1046,7 @@ def handle_limit(func):
     approaching = convert_expr(sub.expr())
     content = convert_mp(func.mp())
 
-    return sympy.Limit(content, var, approaching, direction)
+    return sympy.Limit(content, vari, approaching, direction)
 
 
 def handle_exp(func):

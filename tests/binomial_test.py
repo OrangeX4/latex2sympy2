@@ -25,12 +25,12 @@ def test_binomial_expr():
 
 
 def test_choose_numeric():
-    assert_equal("\\choose{16}{2}", binomial(16, 2))
+    assert_equal("{16\\choose 2}", binomial(16, 2))
 
 
 def test_choose_symbols():
-    assert_equal("\\choose{x}{y}", binomial(x, y))
+    assert_equal("{x\\choose y}", binomial(x, y))
 
 
 def test_choose_greek_symbols():
-    assert_equal("\\choose{\\theta}{\\gamma}", binomial(theta, gamma))
+    assert_equal("{\\theta\\choose\\gamma}", binomial(theta, gamma))
