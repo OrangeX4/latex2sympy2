@@ -1,7 +1,11 @@
 import sympy
-import re
 from sympy import matrix_symbols, simplify, factor, expand, apart, expand_trig
 from antlr4 import InputStream, CommonTokenStream
+
+try:
+    from latex2sympy2_normalization import normalize_latex
+except ImportError:
+    from .latex2sympy2_normalization import normalize_latex
 from antlr4.error.ErrorListener import ErrorListener
 
 try:
@@ -52,26 +56,7 @@ def latex2sympy(sympy: str, variable_values={}):
         frac_type = r'\dfrac'
     if sympy.find(r'\tfrac') != -1:
         frac_type = r'\tfrac'
-    sympy = sympy.replace(r'\dfrac', r'\frac')
-    sympy = sympy.replace(r'\tfrac', r'\frac')
-    # Translate Transpose
-    sympy = sympy.replace(r'\mathrm{T}', 'T', -1)
-    # Translate Derivative
-    sympy = sympy.replace(r'\mathrm{d}', 'd', -1).replace(r'{\rm d}', 'd', -1)
-    # Translate Matrix
-    sympy = sympy.replace(r'\left[\begin{matrix}', r'\begin{bmatrix}', -1).replace(r'\end{matrix}\right]', r'\end{bmatrix}', -1)
-    # Translate Permutation
-    sympy = re.sub(r"\(([a-zA-Z0-9+\-*/\\ ]+?)\)_{([a-zA-Z0-9+\-*/\\ ]+?)}", r"\\frac{(\1)!}{((\1)-(\2))!}", sympy)
-    # Remove \displaystyle
-    sympy = sympy.replace(r'\displaystyle', ' ', -1)
-    # Remove \quad
-    sympy = sympy.replace(r'\quad', ' ', -1).replace(r'\qquad', ' ', -1).replace(r'~', ' ', -1).replace(r'\,', ' ', -1)
-    # Remove $
-    sympy = sympy.replace(r'$', ' ', -1)
-    # Remove /bigl( /bigr)
-    sympy = sympy.replace(r"\bigl(","(").replace(r"\bigr)",")")
-    # Remove \left( \right)
-    sympy = sympy.replace(r"\left(","(").replace(r"\right)",")")
+    sympy = normalize_latex(sympy)
 
     # variable values
     global VARIABLE_VALUES
@@ -708,7 +693,7 @@ def convert_atom(atom):
         # replace the variable for already known variable values
         if name in VARIABLE_VALUES:
             # if a sympy class
-            if isinstance(VARIABLE_VALUES[name], tuple(sympy.core.all_classes)):
+            if isinstance(VARIABLE_VALUES[name], (sympy.Basic, sympy.MatrixBase)):
                 symbol = VARIABLE_VALUES[name]
 
             # if NOT a sympy class

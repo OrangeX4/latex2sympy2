@@ -11,7 +11,7 @@ setup(
     long_description_content_type='text/markdown',
     long_description=open(path.join(here, "README.md"), encoding='utf-8').read(),
     # The project's main homepage.
-    url='https://github.com/OrangeX4/latex2sympy',
+    url='https://github.com/OrangeX4/latex2sympy2',
     # Author details
     author='OrangeX4',
     author_email='318483724@qq.com',
@@ -37,7 +37,7 @@ setup(
         'Programming Language :: Python :: 3.8',
     ],
     packages=find_packages(exclude=('tests')),
-    py_modules=['asciimath_printer', 'latex2sympy2'],
+    py_modules=['asciimath_printer', 'latex2sympy2', 'latex2sympy2_normalization'],
     install_requires=[
         'sympy>=1.4',
         'antlr4-python3-runtime==4.11.1'
