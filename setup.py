@@ -35,7 +35,7 @@ setup(
         'Programming Language :: Python :: 3.14',
     ],
     python_requires=">=3.9",
-    packages=find_packages(exclude=('tests')),
+    packages=find_packages(exclude=('tests', 'tests.*')),
     py_modules=['asciimath_printer', 'latex2sympy2', 'latex2sympy2_normalization'],
     install_requires=[
         'sympy>=1.4',
