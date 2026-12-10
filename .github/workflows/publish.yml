@@ -4,9 +4,13 @@ on:
   workflow_dispatch:
     inputs:
       version:
-        description: "Exact version in setup.py (for example 1.9.2)"
+        description: "Existing GitHub release version (for example 1.9.2)"
         type: string
         required: true
+      publish:
+        description: "Actually upload to PyPI (leave unchecked to verify release only)"
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -16,11 +20,18 @@ jobs:
     if: github.ref == 'refs/heads/master'
     runs-on: ubuntu-latest
     steps:
+      - name: Validate release version input
+        env:
+          EXPECTED_VERSION: ${{ inputs.version }}
+        run: |
+          [[ "$EXPECTED_VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]
       - uses: actions/checkout@v4
+        with:
+          ref: refs/tags/v${{ inputs.version }}
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
-      - run: python -m pip install . pytest build twine
+      - run: python -m pip install . pytest twine
       - name: Verify requested version
         env:
           EXPECTED_VERSION: ${{ inputs.version }}
@@ -31,8 +42,26 @@ jobs:
           assert version("latex2sympy2") == os.environ["EXPECTED_VERSION"]
           PY
       - run: python -m pytest -q
-      - run: python -m build
-      - run: python -m twine check dist/*
+      - name: Fetch and verify the exact released distributions
+        env:
+          EXPECTED_VERSION: ${{ inputs.version }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          mkdir -p dist
+          gh release download "v$EXPECTED_VERSION" --repo "$GITHUB_REPOSITORY" --dir dist \
+            --pattern '*.whl' --pattern '*.tar.gz' --pattern SHA256SUMS
+          (cd dist && sha256sum -c SHA256SUMS)
+          rm dist/SHA256SUMS
+          python -m twine check dist/*
+          python -m pip install --force-reinstall --no-deps dist/*.whl
+          cd "$RUNNER_TEMP"
+          python - <<'PY'
+          import os
+          from importlib.metadata import version
+          from latex2sympy2 import latex2sympy
+          assert version("latex2sympy2") == os.environ["EXPECTED_VERSION"]
+          assert latex2sympy("2").doit() == 2
+          PY
       - name: Verify built distribution
         run: |
           python - <<'PY'
@@ -48,6 +77,7 @@ jobs:
           path: dist/
           if-no-files-found: error
   publish:
+    if: inputs.publish
     needs: build
     runs-on: ubuntu-latest
     environment: pypi
