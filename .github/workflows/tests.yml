@@ -10,7 +10,7 @@ permissions:
 
 jobs:
   tests:
-    runs-on: ubuntu-latest
+    runs-on: ${{ matrix.python == '3.9' && 'ubuntu-22.04' || 'ubuntu-latest' }}
     strategy:
       fail-fast: false
       matrix:
@@ -47,3 +47,14 @@ jobs:
           cd "${RUNNER_TEMP}/latex2sympy2-wheel-tests"
           python -c 'from latex2sympy2 import LatexCalculator; assert LatexCalculator().execute("2+3") == 5'
           python -m pytest -q
+
+  grammar:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+      - run: sh scripts/compile.sh
+      - run: git diff --exit-code -- latex2sympy2/gen
