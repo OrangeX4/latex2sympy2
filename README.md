@@ -186,6 +186,92 @@ set_real(False)
 ```
 
 
+## Independent calculator sessions
+
+Use a session for independent documents, integrations, or concurrent calculations:
+
+```python
+from latex2sympy2 import CalculatorSession
+
+calc = CalculatorSession()
+calc.define("x", "3")
+calc.define("y", "x+1")
+assert calc.evaluate("y") == 4
+
+calc.define("x", "5")
+assert calc.evaluate("y") == 6  # dependent definitions remain symbolic
+
+calc.define_function("f", ["t"], "t^2+1")
+assert calc.evaluate("f(2+3)") == 26
+calc.set_assumptions("n", positive=True, integer=True)
+print(calc.latex2latex(r"\sqrt{n^2}"))  # n
+
+other = CalculatorSession()
+assert "x" not in other.var
+```
+
+Session methods:
+
+- `latex2sympy(tex, variable_values=None)` parses an expression without evaluating
+  stored definitions. The legacy `=` assignment, compound solve list and
+  `==` equality result contracts are unchanged.
+- `evaluate(tex, variable_values=None)` evaluates with session definitions,
+  preserving list, tuple, dictionary and relational result structures.
+  Definitions may refer to previous or later definitions. Substitution is
+  bounded (default 16 rounds, configurable as `max_sub_count`); cycles or
+  nonconvergent definitions raise an error.
+- `latex2latex(tex, variable_values=None)` evaluates and prints LaTeX, and
+  `latex(expr)` prints an existing SymPy object using the session's fraction style.
+- `define(name, expression)` stores a LaTeX expression, numeric value or SymPy
+  object; `define_function(name, parameters, expression)` creates a symbolic
+  SymPy Lambda, not executable Python code.
+- `set_real(value)` sets the default symbol assumption. `set_assumptions(name,
+  **assumptions)` supports Boolean mathematical assumptions such as
+  `positive`, `integer`, and `real`. Call with no assumptions to clear that symbol.
+- `var`, `variances`, `functions` and `assumptions` expose the session's state
+  for integrations. Use `undefine(name)`, `set_variances(mapping)`,
+  or `reset()` to change it. Reset restores the initial default realness,
+  built-in imaginary values and identity matrices.
+
+Names and parameters passed as strings use LaTeX symbol syntax. Each session
+owns its state, with serialized operations on the same session and independent
+concurrent operation across sessions. Failed operations restore state. Module
+functions and their legacy global state remain available for existing callers;
+use a session for isolation.
+
+### Presentation normalization and placeholders
+
+The parser accepts whole-expression math wrappers `\( ... \)`, `\[ ... \]`,
+balanced `\boxed{...}` and `\fbox{...}`, common TeX style and spacing
+commands, and nested function arguments. Boxes embedded in an expression keep
+their grouping; the parser does not extract only the final box or discard
+neighboring math. Math semantics such as implicit multiplication, assignments,
+list syntax, case-sensitive identifiers, and unit symbols remain unchanged.
+
+Pass actual SymPy objects or numeric values through `variable_values`, for example:
+
+```python
+import sympy
+calc.evaluate(r"2\variable{x}", {"x": sympy.Rational(1, 3)})
+```
+
+For compatibility, textual values such as `"3/2"`, `"sqrt(2)"`, and
+`"Matrix([[1, 2], [3, 4]])"` use a restricted mathematical grammar. The grammar
+does not evaluate Python code or accept arbitrary calls. Construct more complex
+expressions as SymPy objects and pass those directly.
+
+### Design references
+
+Independent calculator state, bounded substitution and mathematical definitions
+are inspired by [OrangeX4/typst-sympy-calculator](https://github.com/OrangeX4/typst-sympy-calculator)
+(`TypstCalculator.py`). Presentation-only boxed normalization and independent
+conversion configuration draw on the MIT-licensed
+[huggingface/latex2sympy2_extended](https://github.com/huggingface/latex2sympy2_extended)
+(commit `02999f5d79ec772a2445f3e5d4b02c57a8078022`); this is a selective adaptation,
+not a wholesale merge. We deliberately do not import answer-extraction, unit
+stripping, lowercase conversion, default mixed-fraction reinterpretation,
+or different assignment/set semantics. The original MIT license is retained.
+
 ## Parser conventions
 
 The parser keeps assignment and equality separate: `x = 2` assigns a value, while

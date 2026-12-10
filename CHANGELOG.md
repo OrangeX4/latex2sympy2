@@ -1,6 +1,14 @@
 # Changelog
 
-## 1.9.2 (unreleased)
+## Unreleased
+
+- Add isolated calculator sessions with persistent definitions, bounded dynamic substitution, assumptions and symbolic custom functions.
+- Correct nested function arguments without changing historical top-level comma handling.
+- Extend presentation-only normalization for balanced boxes, display delimiters, styles and spacing.
+- Interpret placeholder strings through a restricted mathematical expression grammar; existing SymPy and numeric values remain supported.
+- Retain the module-level parser API and assignment/solve/equality results.
+
+## 1.9.2
 
 First maintenance release since 1.9.1.
 
