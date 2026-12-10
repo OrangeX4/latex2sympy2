@@ -36,7 +36,7 @@ setup(
     ],
     python_requires=">=3.9",
     packages=find_packages(exclude=('tests', 'tests.*')),
-    py_modules=['asciimath_printer', 'latex2sympy2', 'latex2sympy2_normalization', 'latex2sympy2_values'],
+    py_modules=['asciimath_printer', 'latex2sympy2_normalization', 'latex2sympy2_values'],
     install_requires=[
         'sympy>=1.4',
         'mpmath>=1.3.0',

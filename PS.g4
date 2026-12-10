@@ -1,7 +1,7 @@
 grammar PS;
 
 options {
-    language=Python2;
+    language=Python3;
 }
 
 WS: [ \t\r\n]+ -> skip;
@@ -103,6 +103,7 @@ FUNC_MAX: '\\max';
 FUNC_MIN: '\\min';
 
 FUNC_DET: '\\det';
+CMD_COMPLEX_OPERATOR: '\\operatorname' L_BRACE ('re' | 'im' | 'arg' | 'conj' | 'conjugate' | 'abs') R_BRACE;
 
 FUNC_EYE_NAME: 'eye';
 FUNC_ZEROS_NAME: 'zeros';
@@ -157,7 +158,8 @@ COMMA: ',';
 PERIOD: '.';
 
 fragment WS_CHAR: [ \t\r\n];
-DIFFERENTIAL: 'd' WS_CHAR*? ([a-zA-Z] | '\\' [a-zA-Z]+);
+DIFFERENTIAL: 'd' WS_CHAR*? ([a-zA-Z] | '\\' [a-zA-Z]+)
+    (WS_CHAR*? UNDERSCORE (L_BRACE [a-zA-Z0-9]+ R_BRACE | [a-zA-Z0-9]))?;
 
 EXP_E: 'e' | '\\exponentialE';
 E_NOTATION_E: 'E';
@@ -172,7 +174,7 @@ NUMBER:
     DIGIT+ (COMMA DIGIT DIGIT DIGIT)*
     | DIGIT* (COMMA DIGIT DIGIT DIGIT)* PERIOD DIGIT+;
 
-E_NOTATION: NUMBER E_NOTATION_E (SUB | ADD)? DIGIT+;
+E_NOTATION: (NUMBER | VARIABLE) E_NOTATION_E (SUB | ADD)? (DIGIT+ | VARIABLE);
 
 IN: '\\in';
 ASSIGNMENT: '=';
@@ -291,6 +293,7 @@ fragment OTHER_SYMBOL:
     '\\natural'  |
     '\\surd'  |
     '\\circledS';
+POLAR_DEGREES: '\\angle' WS_CHAR* (ADD | SUB)? (NUMBER | VARIABLE) WS_CHAR* '\\degree';
 OTHER_SYMBOL_CMD: OTHER_SYMBOL [ ]?;
 
 fragment PI: '\\pi';
@@ -298,7 +301,7 @@ fragment INFTY_CMD: '\\infty';
 fragment PARTIAL_CMD: '\\partial';
 fragment INFTY: INFTY_CMD | DOLLAR_SIGN INFTY_CMD | INFTY_CMD PERCENT_SIGN;
 fragment EMPTYSET: '\\emptyset';
-SYMBOL: PI | PARTIAL_CMD | INFTY | EMPTYSET;
+SYMBOL: PI | PARTIAL_CMD | INFTY | EMPTYSET | '\\imaginaryI' | '\\imaginaryJ';
 
 fragment VARIABLE_CMD: '\\variable';
 fragment VARIABLE_SYMBOL: (GREEK_CMD | OTHER_SYMBOL_CMD | LETTER | DIGIT)+ (UNDERSCORE ((L_BRACE (GREEK_CMD | OTHER_SYMBOL_CMD | LETTER | DIGIT | COMMA)+ R_BRACE) | (GREEK_CMD | OTHER_SYMBOL_CMD | LETTER | DIGIT)))?;
@@ -534,7 +537,7 @@ accent:
 
 atom_expr_no_supexpr: (LETTER_NO_E | GREEK_CMD | OTHER_SYMBOL_CMD | accent) subexpr?;
 atom_expr: (LETTER_NO_E | GREEK_CMD | OTHER_SYMBOL_CMD | accent) (supexpr subexpr | subexpr supexpr | subexpr | supexpr)?;
-atom: atom_expr | SYMBOL | NUMBER | PERCENT_NUMBER | E_NOTATION | DIFFERENTIAL | mathit | VARIABLE;
+atom: atom_expr | SYMBOL | NUMBER | PERCENT_NUMBER | E_NOTATION | DIFFERENTIAL | mathit | VARIABLE | POLAR_DEGREES;
 
 mathit: CMD_MATHIT L_BRACE mathit_text R_BRACE;
 mathit_text: (LETTER_NO_E | E_NOTATION_E | EXP_E)+;
@@ -560,7 +563,7 @@ func_normal_functions_single_arg:
     | FUNC_SINH | FUNC_COSH | FUNC_TANH
     | FUNC_ARSINH | FUNC_ARCOSH | FUNC_ARTANH
     | FUNC_ARCSINH | FUNC_ARCCOSH | FUNC_ARCTANH
-    | FUNC_FLOOR | FUNC_CEIL | FUNC_DET;
+    | FUNC_FLOOR | FUNC_CEIL | FUNC_DET | CMD_COMPLEX_OPERATOR;
 
 func_normal_functions_multi_arg:
     FUNC_GCD | FUNC_LCM | FUNC_MAX | FUNC_MIN;
