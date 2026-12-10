@@ -248,6 +248,21 @@ their grouping; the parser does not extract only the final box or discard
 neighboring math. Math semantics such as implicit multiplication, assignments,
 list syntax, case-sensitive identifiers, and unit symbols remain unchanged.
 
+The calculator also accepts single-token TeX fractions (e.g. `\frac12`,
+`\frac{a+b}2`), `\sfrac{1}{2}`, and simple numeric siunitx literals such as
+`\num{1.2e3}`. The numeric macro supports signed decimal and scientific
+notation, not locale-specific separators, uncertainty notation or optional
+formatting arguments; unsupported forms are explicitly rejected instead of
+being interpreted as variable products.
+
+Higher and mixed partial derivatives require matching numerator/denominator
+orders and an explicit expression, for example `\frac{\partial^2}{\partial x^2}x^3`
+or `\frac{\partial^2}{\partial x\partial y}x^2y^3`. Parenthesized denominators
+are accepted. A bare derivative operator without a mathematical operand, or
+an order mismatch, remains an error. The original reporter's unmatched
+parentheses must still be corrected; the parser's lowercase `e` is reserved
+for Euler's constant, so use another symbol for a physical charge.
+
 Pass actual SymPy objects or numeric values through `variable_values`, for example:
 
 ```python
@@ -267,7 +282,7 @@ are inspired by [OrangeX4/typst-sympy-calculator](https://github.com/OrangeX4/ty
 (`TypstCalculator.py`). Presentation-only boxed normalization and independent
 conversion configuration draw on the MIT-licensed
 [huggingface/latex2sympy2_extended](https://github.com/huggingface/latex2sympy2_extended)
-(commit `02999f5d79ec772a2445f3e5d4b02c57a8078022`); this is a selective adaptation,
+(commit `02999f5d79ec772a2445f3e5d4b02c57a8078022`), including its fraction-shorthand idea (the upstream helper references [hendrycks/math](https://github.com/hendrycks/math)); our token-aware implementation is independent. This is a selective adaptation,
 not a wholesale merge. We deliberately do not import answer-extraction, unit
 stripping, lowercase conversion, default mixed-fraction reinterpretation,
 or different assignment/set semantics. The original MIT license is retained.

@@ -6,6 +6,8 @@
 - Correct nested function arguments without changing historical top-level comma handling.
 - Extend presentation-only normalization for balanced boxes, display delimiters, styles and spacing.
 - Interpret placeholder strings through a restricted mathematical expression grammar; existing SymPy and numeric values remain supported.
+- Add TeX single-token fractions, xfrac fractions and simple numeric siunitx macros, preserving unambiguous semantics.
+- Support order-checked higher/mixed partial derivatives with explicit operands and reserve errors for mismatched orders or malformed input.
 - Retain the module-level parser API and assignment/solve/equality results.
 
 ## 1.9.2

@@ -28,6 +28,7 @@ except ImportError:
     from .latex2sympy2_values import coerce_placeholder
 
 import hashlib
+import re
 
 is_real = None
 
@@ -75,9 +76,9 @@ def _variable_values():
 
 
 def _fraction_style(text):
-    for style in (r"\tfrac", r"\dfrac", r"\frac"):
+    for style in (r"\tfrac", r"\dfrac", r"\frac", r"\sfrac"):
         if style in text:
-            _set_state("frac_type", style)
+            _set_state("frac_type", r"\frac" if style == r"\sfrac" else style)
             return
 
 
@@ -685,8 +686,8 @@ def convert_unary(unary):
 
 
 class _DerivativeOperator:
-    def __init__(self, variable):
-        self.variable = variable
+    def __init__(self, *variables):
+        self.variables = variables
 
 
 def convert_postfix_list(arr, i=0):
@@ -699,7 +700,7 @@ def convert_postfix_list(arr, i=0):
         if i == len(arr) - 1:
             raise Exception("Expected expression for derivative")
         expr = convert_postfix_list(arr, i + 1)
-        return sympy.Derivative(expr, res.variable)
+        return sympy.Derivative(expr, *res.variables)
 
     if isinstance(res, sympy.Expr) or isinstance(res, sympy.Matrix) or res is sympy.S.EmptySet:
         if i == len(arr) - 1:
@@ -967,7 +968,74 @@ def rule2text(ctx):
     return stream.getText(startIdx, stopIdx)
 
 
+
+_PARTIAL_NUMERATOR = re.compile(
+    r"^\\partial(?![A-Za-z])(?:\s*\^\s*(?:\{([1-9][0-9]*)\}|([1-9])))?\s*(.*)$",
+    re.DOTALL,
+)
+_PARTIAL_DENOMINATOR = re.compile(
+    r"\\partial(?![A-Za-z])\s*"
+    r"([A-Za-z]|\\[A-Za-z]+)(?:\s*_\s*(?:\{[A-Za-z0-9]+\}|[A-Za-z0-9]))?"
+    r"(?:\s*\^\s*(?:\{([1-9][0-9]*)\}|([1-9])))?"
+)
+
+
+def _strip_outer_parentheses(text):
+    stripped = text.strip()
+    if not (stripped.startswith("(") and stripped.endswith(")")):
+        return stripped
+    depth = 0
+    for i, char in enumerate(stripped):
+        if char == "(":
+            depth += 1
+        elif char == ")":
+            depth -= 1
+            if depth == 0:
+                return stripped[1:-1].strip() if i == len(stripped) - 1 else stripped
+    return stripped
+
+
+def _partial_fraction(frac):
+    """Recognize only order-consistent, explicit partial derivative notation."""
+    numerator = _PARTIAL_NUMERATOR.fullmatch(rule2text(frac.upper).strip())
+    if not numerator:
+        return None
+    denominator = _strip_outer_parentheses(rule2text(frac.lower))
+    if not denominator.startswith(r"\partial"):
+        return None
+    variables = []
+    order = 0
+    pos = 0
+    while pos < len(denominator):
+        match = _PARTIAL_DENOMINATOR.match(denominator, pos)
+        if not match:
+            raise ValueError("Unsupported partial-derivative denominator")
+        # Exclude the power from the source token, but retain its subscript.
+        token = match.group(0).split(r"\partial", 1)[1].split("^", 1)[0].strip()
+        variable = _parse_latex(token)
+        if not isinstance(variable, sympy.Symbol):
+            raise ValueError("Expected a symbol in the partial derivative")
+        degree = int(match.group(2) or match.group(3) or "1")
+        order += degree
+        if order > 100:
+            raise ValueError("Partial derivative order exceeds 100")
+        variables.append((variable, degree))
+        pos = match.end()
+        while pos < len(denominator) and denominator[pos].isspace():
+            pos += 1
+    numerator_order = int(numerator.group(1) or numerator.group(2) or "1")
+    if numerator_order != order:
+        raise ValueError("Partial derivative numerator and denominator orders differ")
+    body = numerator.group(3).strip()
+    if body:
+        expression = _parse_latex(body)
+        return sympy.Derivative(expression, *variables)
+    return _DerivativeOperator(*variables)
+
 def convert_frac(frac):
+    partial = _partial_fraction(frac)
+    if partial is not None:
+        return partial
     diff_op = False
     partial_op = False
     lower_itv = frac.lower.getSourceInterval()
