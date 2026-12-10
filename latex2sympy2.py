@@ -1,11 +1,14 @@
 import sympy
+from contextvars import ContextVar
+from threading import RLock
+from copy import deepcopy
 from sympy import matrix_symbols, simplify, factor, expand, apart, expand_trig
 from antlr4 import InputStream, CommonTokenStream
 
 try:
-    from latex2sympy2_normalization import normalize_latex
+    from latex2sympy2_normalization import normalize_latex, mark_defined_function_calls, split_function_arguments
 except ImportError:
-    from .latex2sympy2_normalization import normalize_latex
+    from .latex2sympy2_normalization import normalize_latex, mark_defined_function_calls, split_function_arguments
 from antlr4.error.ErrorListener import ErrorListener
 
 try:
@@ -19,9 +22,13 @@ except Exception:
 
 from sympy.printing.str import StrPrinter
 
-from sympy.parsing.sympy_parser import parse_expr
+try:
+    from latex2sympy2_values import coerce_placeholder
+except ImportError:
+    from .latex2sympy2_values import coerce_placeholder
 
 import hashlib
+import re
 
 is_real = None
 
@@ -31,6 +38,256 @@ variances = {}
 var = {}
 
 VARIABLE_VALUES = {}
+
+
+_active_session = ContextVar("latex2sympy2_session", default=None)
+_active_values = ContextVar("latex2sympy2_variable_values", default=None)
+
+
+def _get_state(name):
+    session = _active_session.get()
+    return globals()[name] if session is None else getattr(session, name)
+
+
+def _set_state(name, value):
+    session = _active_session.get()
+    if session is None:
+        globals()[name] = value
+    else:
+        setattr(session, name, value)
+
+
+def _symbol(name):
+    session = _active_session.get()
+    assumptions = {"real": _get_state("is_real")}
+    if session is not None:
+        explicit = session.assumptions.get(name, {})
+        # A specific assumption (e.g. positive or imaginary) takes precedence
+        # over the session-wide real-symbol default if it implies realness.
+        if explicit and sympy.Symbol(name, **explicit).is_real is not None:
+            assumptions.pop("real", None)
+        assumptions.update(explicit)
+    return sympy.Symbol(name, **assumptions)
+
+
+def _store_definition(symbol, value):
+    """Update one name consistently, retaining legacy global assignment semantics."""
+    context = _active_session.get()
+    if context is None:
+        _get_state("variances")[symbol] = value
+        _get_state("var")[str(symbol)] = value
+        return
+    name = symbol.name
+    for key in list(context.variances):
+        if getattr(key, "name", None) == name:
+            del context.variances[key]
+    context.variances[_symbol(name)] = value
+    if getattr(value, "is_Matrix", False):
+        context.variances[sympy.MatrixSymbol(name, *value.shape)] = value
+    context.var[name] = value
+
+
+def _variable_values():
+    values = _active_values.get()
+    return {} if values is None else values
+
+
+def _fraction_style(text):
+    for style in (r"\tfrac", r"\dfrac", r"\frac", r"\sfrac"):
+        if style in text:
+            _set_state("frac_type", r"\frac" if style == r"\sfrac" else style)
+            return
+
+
+def _evaluate_result(result, substitutions, max_sub_count=16):
+    if isinstance(result, list):
+        # Compound assignments historically return a list of solution
+        # equations. Preserve their unknowns even when the same name already
+        # has a session value, as the legacy latex2latex contract does.
+        if result and all(isinstance(x, sympy.Equality) for x in result):
+            return result
+        return [_evaluate_result(x, substitutions, max_sub_count) for x in result]
+    if isinstance(result, tuple):
+        return tuple(_evaluate_result(x, substitutions, max_sub_count) for x in result)
+    if isinstance(result, dict):
+        return {k: _evaluate_result(v, substitutions, max_sub_count) for k, v in result.items()}
+    if isinstance(result, sympy.core.relational.Relational):
+        return result.func(
+            _evaluate_result(result.lhs, substitutions, max_sub_count),
+            _evaluate_result(result.rhs, substitutions, max_sub_count),
+            evaluate=False,
+        )
+    if isinstance(result, (sympy.Basic, sympy.MatrixBase)):
+        current = result
+        seen = []
+        def substitute(expr):
+            # MatrixSymbol substitution uses ordinary SymPy matrix semantics:
+            # simultaneous scalar dummy replacements are invalid matrix operands.
+            free = expr.free_symbols
+            relevant = {k: v for k, v in substitutions.items() if k in free}
+            by_name = {k.name: v for k, v in substitutions.items() if isinstance(k, sympy.Symbol)}
+            # Stored expressions may predate a change to the symbol's
+            # assumptions. A session definition is identified by its name.
+            for key in free:
+                if isinstance(key, sympy.Symbol) and key not in relevant and key.name in by_name:
+                    relevant[key] = by_name[key.name]
+            if any(isinstance(k, sympy.MatrixSymbol) for k in relevant):
+                matrix_values = {k: v for k, v in relevant.items() if isinstance(k, sympy.MatrixSymbol)}
+                return expr.xreplace(matrix_values).subs(
+                    {k: v for k, v in relevant.items() if k not in matrix_values}, simultaneous=True
+                )
+            return expr.subs(relevant, simultaneous=True)
+        for _ in range(max_sub_count):
+            updated = substitute(current)
+            if updated == current:
+                break
+            if any(updated == prior for prior in seen):
+                raise ValueError("Cyclic calculator definitions")
+            seen.append(current)
+            current = updated
+        else:
+            if substitute(current) != current:
+                raise ValueError("Calculator definitions did not converge")
+        return simplify(current.doit().doit())
+    return result
+
+
+class CalculatorSession:
+    """An independent calculator with per-session state and transactional operations."""
+    _allowed_assumptions = frozenset({
+        "real", "positive", "negative", "nonnegative", "nonpositive",
+        "integer", "rational", "irrational", "complex", "finite", "zero",
+        "nonzero", "even", "odd", "imaginary",
+    })
+
+    def __init__(self, real=None, max_sub_count=16):
+        if real is not None and not isinstance(real, bool):
+            raise TypeError("real must be True, False or None")
+        if type(max_sub_count) is not int or not 1 <= max_sub_count <= 100:
+            raise ValueError("max_sub_count must be between 1 and 100")
+        self.max_sub_count = max_sub_count
+        self._lock = RLock()
+        self._initial_real = real
+        self.reset()
+
+    def reset(self):
+        with self._lock:
+            self.is_real = self._initial_real
+            self.frac_type = r"\frac"
+            self.assumptions = {}
+            self.functions = {}
+            self.function_spellings = {}
+            self.variances, self.var = _initial_definitions()
+
+    def _run(self, operation):
+        with self._lock:
+            snapshot = (
+                self.is_real, self.frac_type, self.variances.copy(),
+                self.var.copy(), deepcopy(self.assumptions), self.functions.copy(), self.function_spellings.copy(),
+            )
+            token = _active_session.set(self)
+            try:
+                return operation()
+            except Exception:
+                (self.is_real, self.frac_type, self.variances, self.var,
+                 self.assumptions, self.functions, self.function_spellings) = snapshot
+                raise
+            finally:
+                _active_session.reset(token)
+
+    def latex2sympy(self, tex, variable_values=None):
+        return self._run(lambda: latex2sympy(tex, variable_values))
+
+    def latex2latex(self, tex, variable_values=None):
+        return self._run(lambda: latex(_evaluate_result(latex2sympy(tex, variable_values), self.variances, self.max_sub_count)))
+
+    def evaluate(self, tex, variable_values=None):
+        return self._run(lambda: _evaluate_result(latex2sympy(tex, variable_values), self.variances, self.max_sub_count))
+
+    def latex(self, expr):
+        return self._run(lambda: latex(expr))
+
+    def set_real(self, value):
+        if value is not None and not isinstance(value, bool):
+            raise TypeError("real must be True, False or None")
+        def operation():
+            self.is_real = value
+            self.variances = {
+                (_symbol(key.name) if isinstance(key, sympy.Symbol) else key): item
+                for key, item in self.variances.items()
+            }
+        self._run(operation)
+
+    def set_variances(self, mapping):
+        with self._lock:
+            self.variances = dict(mapping)
+            self.var = {str(key): value for key, value in self.variances.items()}
+
+    def _name(self, text):
+        parsed = latex2sympy(text)
+        if not isinstance(parsed, (sympy.Symbol, sympy.MatrixSymbol)):
+            raise ValueError("Expected a single mathematical symbol")
+        return parsed.name
+
+    def set_assumptions(self, name, **assumptions):
+        if not assumptions.keys() <= self._allowed_assumptions:
+            raise ValueError("Unsupported mathematical assumption")
+        if any(not isinstance(value, bool) for value in assumptions.values()):
+            raise TypeError("Assumptions must be boolean")
+
+        def operation():
+            symbol_name = self._name(name)
+            sympy.Symbol(symbol_name, **assumptions)
+            if assumptions:
+                self.assumptions[symbol_name] = dict(assumptions)
+            else:
+                self.assumptions.pop(symbol_name, None)
+            for key in list(self.variances):
+                if isinstance(key, sympy.Symbol) and key.name == symbol_name:
+                    value = self.variances.pop(key)
+                    self.variances[_symbol(symbol_name)] = value
+        self._run(operation)
+
+    def define(self, name, expression):
+        def operation():
+            symbol_name = self._name(name)
+            value = latex2sympy(expression) if isinstance(expression, str) else expression
+            if not isinstance(value, (sympy.Basic, sympy.MatrixBase)):
+                if isinstance(value, (int, float, complex)):
+                    value = sympy.sympify(value)
+                else:
+                    raise TypeError("Expected a mathematical expression")
+            _store_definition(_symbol(symbol_name), value)
+            return value
+        return self._run(operation)
+
+    def define_function(self, name, parameters, expression):
+        """Store a symbolic Lambda from LaTeX parameters and body, never Python code."""
+        def operation():
+            function_name = self._name(name)
+            params = [latex2sympy(p) for p in parameters]
+            if not all(isinstance(p, sympy.Symbol) for p in params) or len(set(params)) != len(params):
+                raise ValueError("Function parameters must be distinct symbols")
+            body = latex2sympy(expression) if isinstance(expression, str) else expression
+            if not isinstance(body, sympy.Expr):
+                raise TypeError("Expected a mathematical function body")
+            function = sympy.Lambda(tuple(params), body)
+            self.functions[function_name] = function
+            self.function_spellings[name.strip()] = function_name
+            return function
+        return self._run(operation)
+
+    def undefine(self, name):
+        def operation():
+            symbol_name = self._name(name)
+            self.var.pop(symbol_name, None)
+            self.assumptions.pop(symbol_name, None)
+            self.functions.pop(symbol_name, None)
+            self.function_spellings = {k: v for k, v in self.function_spellings.items() if v != symbol_name}
+            for key in list(self.variances):
+                if getattr(key, "name", None) == symbol_name:
+                    del self.variances[key]
+        self._run(operation)
 
 
 def set_real(value):
@@ -47,24 +304,28 @@ def set_variances(vars):
         var[str(variance)] = vars[variance]
 
 
-def latex2sympy(sympy: str, variable_values={}):
-    # record frac
-    global frac_type
-    if sympy.find(r'\frac') != -1:
-        frac_type = r'\frac'
-    if sympy.find(r'\dfrac') != -1:
-        frac_type = r'\dfrac'
-    if sympy.find(r'\tfrac') != -1:
-        frac_type = r'\tfrac'
-    sympy = normalize_latex(sympy)
-
-    # variable values
+def latex2sympy(sympy: str, variable_values=None):
+    """Parse LaTeX using the historical assignment/conversion contract."""
     global VARIABLE_VALUES
-    if len(variable_values) > 0:
-        VARIABLE_VALUES = variable_values
-    else:
-        VARIABLE_VALUES = {}
+    tex = sympy  # Preserve the historical keyword argument.
+    _fraction_style(tex)
+    values = _active_values.get() if variable_values is None else variable_values
+    if values is None:
+        values = {}
+    if _active_session.get() is None and _active_values.get() is None:
+        VARIABLE_VALUES = values
+    token = _active_values.set(values)
+    try:
+        normalized = normalize_latex(tex)
+        session = _active_session.get()
+        if session is not None:
+            normalized = mark_defined_function_calls(normalized, session.function_spellings)
+        return _parse_latex(normalized)
+    finally:
+        _active_values.reset(token)
 
+
+def _parse_latex(sympy):
     # setup listener
     matherror = MathErrorListener(sympy)
 
@@ -147,11 +408,10 @@ def convert_relation(rel):
     elif rel.EQUAL():
         return sympy.Eq(lh, rh, evaluate=False)
     elif rel.ASSIGNMENT():
-        # !Use Global variances
-        if lh.is_Symbol:
+        # Use the active calculator definitions
+        if lh.is_Symbol or (_active_session.get() is not None and isinstance(lh, sympy.MatrixSymbol)):
             # set value
-            variances[lh] = rh
-            var[str(lh)] = rh
+            _store_definition(lh, rh)
             return rh
         else:
             # find the symbols in lh - rh
@@ -168,17 +428,16 @@ def convert_relation(rel):
             else:
                 return sympy.Eq(lh, rh, evaluate=False)
     elif rel.IN():
-        # !Use Global variances
+        # Use the active calculator definitions
         if hasattr(rh, 'is_Pow') and rh.is_Pow and hasattr(rh.exp, 'is_Mul'):
             n = rh.exp.args[0]
             m = rh.exp.args[1]
-            if n in variances:
-                n = variances[n]
-            if m in variances:
-                m = variances[m]
+            if n in _get_state("variances"):
+                n = _get_state("variances")[n]
+            if m in _get_state("variances"):
+                m = _get_state("variances")[m]
             rh = sympy.MatrixSymbol(lh, n, m)
-            variances[lh] = rh
-            var[str(lh)] = rh
+            _store_definition(lh, rh)
         else:
             raise Exception("Don't support this form of definition of matrix symbol.")
         return lh
@@ -447,8 +706,8 @@ def convert_unary(unary):
 
 
 class _DerivativeOperator:
-    def __init__(self, variable):
-        self.variable = variable
+    def __init__(self, *variables):
+        self.variables = variables
 
 
 def convert_postfix_list(arr, i=0):
@@ -461,7 +720,7 @@ def convert_postfix_list(arr, i=0):
         if i == len(arr) - 1:
             raise Exception("Expected expression for derivative")
         expr = convert_postfix_list(arr, i + 1)
-        return sympy.Derivative(expr, res.variable)
+        return sympy.Derivative(expr, *res.variables)
 
     if isinstance(res, sympy.Expr) or isinstance(res, sympy.Matrix) or res is sympy.S.EmptySet:
         if i == len(arr) - 1:
@@ -576,8 +835,8 @@ def convert_comp(comp):
     elif comp.matrix():
         return convert_matrix(comp.matrix())
     elif comp.det():
-        # !Use Global variances
-        return convert_matrix(comp.det()).subs(variances).det()
+        # Use the active calculator definitions
+        return convert_matrix(comp.det()).subs(_get_state("variances")).det()
     elif comp.func():
         return convert_func(comp.func())
 
@@ -633,16 +892,15 @@ def convert_atom(atom):
                 subscript_text = '_' + subscript_inner_text
 
         # construct the symbol using the text and optional subscript
-        atom_symbol = sympy.Symbol(atom_text + subscript_text, real=is_real)
+        atom_symbol = _symbol(atom_text + subscript_text)
         # for matrix symbol
         matrix_symbol = None
-        global var
-        if atom_text + subscript_text in var:
+        if atom_text + subscript_text in _get_state("var"):
             try:
-                rh = var[atom_text + subscript_text]
+                rh = _get_state("var")[atom_text + subscript_text]
                 shape = sympy.shape(rh)
                 matrix_symbol = sympy.MatrixSymbol(atom_text + subscript_text, shape[0], shape[1])
-                variances[matrix_symbol] = variances[atom_symbol]
+                _get_state("variances")[matrix_symbol] = _get_state("variances")[atom_symbol]
             except:
                 pass
 
@@ -683,10 +941,10 @@ def convert_atom(atom):
             return sympy.Number(s)
     elif atom.DIFFERENTIAL():
         vari = get_differential_var(atom.DIFFERENTIAL())
-        return sympy.Symbol('d' + vari.name, real=is_real)
+        return _symbol('d' + vari.name)
     elif atom.mathit():
         text = rule2text(atom.mathit().mathit_text())
-        return sympy.Symbol(text, real=is_real)
+        return _symbol(text)
     elif atom.VARIABLE():
         text = atom.VARIABLE().getText()
         is_percent = text.endswith("\\%")
@@ -699,16 +957,10 @@ def convert_atom(atom):
         symbol_name = name + hash
 
         # replace the variable for already known variable values
-        if name in VARIABLE_VALUES:
-            # if a sympy class
-            if isinstance(VARIABLE_VALUES[name], (sympy.Basic, sympy.MatrixBase)):
-                symbol = VARIABLE_VALUES[name]
-
-            # if NOT a sympy class
-            else:
-                symbol = parse_expr(str(VARIABLE_VALUES[name]))
+        if name in _variable_values():
+            symbol = coerce_placeholder(_variable_values()[name])
         else:
-            symbol = sympy.Symbol(symbol_name, real=is_real)
+            symbol = _symbol(symbol_name)
 
         if is_percent:
             return sympy.Mul(symbol, sympy.Pow(100, -1, evaluate=False), evaluate=False)
@@ -736,7 +988,74 @@ def rule2text(ctx):
     return stream.getText(startIdx, stopIdx)
 
 
+
+_PARTIAL_NUMERATOR = re.compile(
+    r"^\\partial(?![A-Za-z])(?:\s*\^\s*(?:\{([1-9][0-9]*)\}|([1-9])))?\s*(.*)$",
+    re.DOTALL,
+)
+_PARTIAL_DENOMINATOR = re.compile(
+    r"\\partial(?![A-Za-z])\s*"
+    r"([A-Za-z]|\\[A-Za-z]+)(?:\s*_\s*(?:\{[A-Za-z0-9]+\}|[A-Za-z0-9]))?"
+    r"(?:\s*\^\s*(?:\{([1-9][0-9]*)\}|([1-9])))?"
+)
+
+
+def _strip_outer_parentheses(text):
+    stripped = text.strip()
+    if not (stripped.startswith("(") and stripped.endswith(")")):
+        return stripped
+    depth = 0
+    for i, char in enumerate(stripped):
+        if char == "(":
+            depth += 1
+        elif char == ")":
+            depth -= 1
+            if depth == 0:
+                return stripped[1:-1].strip() if i == len(stripped) - 1 else stripped
+    return stripped
+
+
+def _partial_fraction(frac):
+    """Recognize only order-consistent, explicit partial derivative notation."""
+    numerator = _PARTIAL_NUMERATOR.fullmatch(rule2text(frac.upper).strip())
+    if not numerator:
+        return None
+    denominator = _strip_outer_parentheses(rule2text(frac.lower))
+    if not denominator.startswith(r"\partial"):
+        return None
+    variables = []
+    order = 0
+    pos = 0
+    while pos < len(denominator):
+        match = _PARTIAL_DENOMINATOR.match(denominator, pos)
+        if not match:
+            raise ValueError("Unsupported partial-derivative denominator")
+        # Exclude the power from the source token, but retain its subscript.
+        token = match.group(0).split(r"\partial", 1)[1].split("^", 1)[0].strip()
+        variable = _parse_latex(token)
+        if not isinstance(variable, sympy.Symbol):
+            raise ValueError("Expected a symbol in the partial derivative")
+        degree = int(match.group(2) or match.group(3) or "1")
+        order += degree
+        if order > 100:
+            raise ValueError("Partial derivative order exceeds 100")
+        variables.append((variable, degree))
+        pos = match.end()
+        while pos < len(denominator) and denominator[pos].isspace():
+            pos += 1
+    numerator_order = int(numerator.group(1) or numerator.group(2) or "1")
+    if numerator_order != order:
+        raise ValueError("Partial derivative numerator and denominator orders differ")
+    body = numerator.group(3).strip()
+    if body:
+        expression = _parse_latex(body)
+        return sympy.Derivative(expression, *variables)
+    return _DerivativeOperator(*variables)
+
 def convert_frac(frac):
+    partial = _partial_fraction(frac)
+    if partial is not None:
+        return partial
     diff_op = False
     partial_op = False
     lower_itv = frac.lower.getSourceInterval()
@@ -755,7 +1074,7 @@ def convert_frac(frac):
             wrt = wrt[1:]
 
     if diff_op or partial_op:
-        wrt = sympy.Symbol(wrt, real=is_real)
+        wrt = _symbol(wrt)
         if (diff_op and frac.upper.start == frac.upper.stop and
             frac.upper.start.type == PSLexer.LETTER_NO_E and
                 frac.upper.start.text == 'd'):
@@ -768,9 +1087,9 @@ def convert_frac(frac):
 
         expr_top = None
         if diff_op and upper_text.startswith('d'):
-            expr_top = latex2sympy(upper_text[1:])
+            expr_top = _parse_latex(upper_text[1:])
         elif partial_op and frac.upper.start.text == '\\partial':
-            expr_top = latex2sympy(upper_text[len('\\partial'):])
+            expr_top = _parse_latex(upper_text[len('\\partial'):])
         if expr_top:
             return sympy.Derivative(expr_top, wrt)
 
@@ -786,6 +1105,13 @@ def convert_binom(binom):
     expr_top = convert_expr(binom.upper)
     expr_bot = convert_expr(binom.lower)
     return sympy.binomial(expr_top, expr_bot)
+
+
+def _convert_argument_list(ctx):
+    # Commas inside grouped numeric literals have historically been argument
+    # separators in function calls (e.g. gcd(830,450)); retain that contract,
+    # but do not split nested calls, matrices or braced subscripts.
+    return [_parse_latex(arg) for arg in split_function_arguments(rule2text(ctx))]
 
 
 def convert_func(func):
@@ -885,12 +1211,10 @@ def convert_func(func):
         return expr
 
     elif func.func_normal_multi_arg():
-        if func.L_PAREN():  # function called with parenthesis
-            args = func.func_multi_arg().getText().split(",")
+        if func.func_multi_arg():
+            args = _convert_argument_list(func.func_multi_arg())
         else:
-            args = func.func_multi_arg_noparens().split(",")
-
-        args = list(map(lambda arg: latex2sympy(arg, VARIABLE_VALUES), args))
+            args = [convert_mp(func.func_multi_arg_noparens().mp_nofunc())]
         name = func.func_normal_multi_arg().start.text[1:]
 
         if name == "operatorname":
@@ -933,12 +1257,18 @@ def convert_func(func):
         return expr
     elif func.atom_expr_no_supexpr():
         # define a function
-        f = sympy.Function(func.atom_expr_no_supexpr().getText())
+        name = func.atom_expr_no_supexpr().getText()
+        session = _active_session.get()
+        if session is not None:
+            parsed_name = latex2sympy(name)
+            normalized_name = getattr(parsed_name, "name", name)
+            f = session.functions.get(normalized_name)
+        else:
+            f = None
+        if f is None:
+            f = sympy.Function(name)
         # args
-        args = func.func_common_args().getText().split(",")
-        if args[-1] == '':
-            args = args[:-1]
-        args = [latex2sympy(arg, VARIABLE_VALUES) for arg in args]
+        args = _convert_argument_list(func.func_common_args())
         # supexpr
         if func.supexpr():
             if func.supexpr().expr():
@@ -990,15 +1320,15 @@ def handle_integral(func):
             s = str(sym)
             if len(s) > 1 and s[0] == 'd':
                 if s[1] == '\\':
-                    int_var = sympy.Symbol(s[2:], real=is_real)
+                    int_var = _symbol(s[2:])
                 else:
-                    int_var = sympy.Symbol(s[1:], real=is_real)
+                    int_var = _symbol(s[1:])
                 int_sym = sym
         if int_var:
             integrand = integrand.subs(int_sym, 1)
         else:
             # Assume dx by default
-            int_var = sympy.Symbol('x', real=is_real)
+            int_var = _symbol('x')
 
     if func.subexpr():
         if func.subexpr().atom():
@@ -1032,13 +1362,13 @@ def handle_sum_or_prod(func, name):
 def handle_limit(func):
     sub = func.limit_sub()
     if sub.LETTER_NO_E():
-        vari = sympy.Symbol(sub.LETTER_NO_E().getText(), real=is_real)
+        vari = _symbol(sub.LETTER_NO_E().getText())
     elif sub.GREEK_CMD():
-        vari = sympy.Symbol(sub.GREEK_CMD().getText()[1:].strip(), real=is_real)
+        vari = _symbol(sub.GREEK_CMD().getText()[1:].strip())
     elif sub.OTHER_SYMBOL_CMD():
-        vari = sympy.Symbol(sub.OTHER_SYMBOL_CMD().getText().strip(), real=is_real)
+        vari = _symbol(sub.OTHER_SYMBOL_CMD().getText().strip())
     else:
-        vari = sympy.Symbol('x', real=is_real)
+        vari = _symbol('x')
     if sub.SUB():
         direction = "-"
     else:
@@ -1094,7 +1424,7 @@ def handle_ceil(expr):
 
 def get_differential_var(d):
     text = get_differential_var_str(d.getText())
-    return sympy.Symbol(text, real=is_real)
+    return _symbol(text)
 
 
 def get_differential_var_str(text):
@@ -1110,7 +1440,7 @@ def get_differential_var_str(text):
 
 
 def latex(tex):
-    global frac_type
+    frac_type = _get_state("frac_type")
     result = sympy.latex(tex)
     result = result.replace(r'\frac', frac_type, -1).replace(r'\dfrac', frac_type, -1).replace(r'\tfrac', frac_type, -1)
     result = result.replace(r'\left[\begin{matrix}', r'\begin{bmatrix}', -1).replace(r'\end{matrix}\right]', r'\end{bmatrix}', -1)
@@ -1120,26 +1450,28 @@ def latex(tex):
     return result
 
 
-def latex2latex(tex):
-    result = latex2sympy(tex)
+def latex2latex(tex, variable_values=None):
+    result = latex2sympy(tex, variable_values)
     # if result is a list or tuple or dict
     if isinstance(result, list) or isinstance(result, tuple) or isinstance(result, dict):
         return latex(result)
     else:
-        return latex(simplify(result.subs(variances).doit().doit()))
+        return latex(simplify(result.subs(_get_state("variances")).doit().doit()))
 
 
-# Set image value
-latex2latex('i=I')
-latex2latex('j=I')
-# set Identity(i)
-for i in range(1, 10):
-    lh = sympy.Symbol(r'\bm{I}_' + str(i), real=False)
-    lh_m = sympy.MatrixSymbol(r'\bm{I}_' + str(i), i, i)
-    rh = sympy.Identity(i).as_mutable()
-    variances[lh] = rh
-    variances[lh_m] = rh
-    var[str(lh)] = rh
+def _initial_definitions():
+    definitions = {sympy.Symbol(name): sympy.I for name in ("i", "j")}
+    named = {name: sympy.I for name in ("i", "j")}
+    for size in range(1, 10):
+        name = r"\bm{I}_" + str(size)
+        value = sympy.Identity(size).as_mutable()
+        definitions[sympy.Symbol(name, real=False)] = value
+        definitions[sympy.MatrixSymbol(name, size, size)] = value
+        named[name] = value
+    return definitions, named
+
+
+variances, var = _initial_definitions()
 
 if __name__ == '__main__':
     # latex2latex(r'A_1=\begin{bmatrix}1 & 2 & 3 & 4 \\ 5 & 6 & 7 & 8\end{bmatrix}')
