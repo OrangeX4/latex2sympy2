@@ -70,6 +70,23 @@ def _symbol(name):
     return sympy.Symbol(name, **assumptions)
 
 
+def _store_definition(symbol, value):
+    """Update one name consistently, retaining legacy global assignment semantics."""
+    context = _active_session.get()
+    if context is None:
+        _get_state("variances")[symbol] = value
+        _get_state("var")[str(symbol)] = value
+        return
+    name = symbol.name
+    for key in list(context.variances):
+        if getattr(key, "name", None) == name:
+            del context.variances[key]
+    context.variances[_symbol(name)] = value
+    if getattr(value, "is_Matrix", False):
+        context.variances[sympy.MatrixSymbol(name, *value.shape)] = value
+    context.var[name] = value
+
+
 def _variable_values():
     values = _active_values.get()
     return {} if values is None else values
@@ -84,6 +101,11 @@ def _fraction_style(text):
 
 def _evaluate_result(result, substitutions, max_sub_count=16):
     if isinstance(result, list):
+        # Compound assignments historically return a list of solution
+        # equations. Preserve their unknowns even when the same name already
+        # has a session value, as the legacy latex2latex contract does.
+        if result and all(isinstance(x, sympy.Equality) for x in result):
+            return result
         return [_evaluate_result(x, substitutions, max_sub_count) for x in result]
     if isinstance(result, tuple):
         return tuple(_evaluate_result(x, substitutions, max_sub_count) for x in result)
@@ -139,7 +161,9 @@ class CalculatorSession:
     })
 
     def __init__(self, real=None, max_sub_count=16):
-        if not isinstance(max_sub_count, int) or not 1 <= max_sub_count <= 100:
+        if real is not None and not isinstance(real, bool):
+            raise TypeError("real must be True, False or None")
+        if type(max_sub_count) is not int or not 1 <= max_sub_count <= 100:
             raise ValueError("max_sub_count must be between 1 and 100")
         self.max_sub_count = max_sub_count
         self._lock = RLock()
@@ -233,9 +257,7 @@ class CalculatorSession:
                     value = sympy.sympify(value)
                 else:
                     raise TypeError("Expected a mathematical expression")
-            symbol = _symbol(symbol_name)
-            self.variances[symbol] = value
-            self.var[symbol_name] = value
+            _store_definition(_symbol(symbol_name), value)
             return value
         return self._run(operation)
 
@@ -387,10 +409,9 @@ def convert_relation(rel):
         return sympy.Eq(lh, rh, evaluate=False)
     elif rel.ASSIGNMENT():
         # Use the active calculator definitions
-        if lh.is_Symbol:
+        if lh.is_Symbol or (_active_session.get() is not None and isinstance(lh, sympy.MatrixSymbol)):
             # set value
-            _get_state("variances")[lh] = rh
-            _get_state("var")[str(lh)] = rh
+            _store_definition(lh, rh)
             return rh
         else:
             # find the symbols in lh - rh
@@ -416,8 +437,7 @@ def convert_relation(rel):
             if m in _get_state("variances"):
                 m = _get_state("variances")[m]
             rh = sympy.MatrixSymbol(lh, n, m)
-            _get_state("variances")[lh] = rh
-            _get_state("var")[str(lh)] = rh
+            _store_definition(lh, rh)
         else:
             raise Exception("Don't support this form of definition of matrix symbol.")
         return lh
@@ -1067,9 +1087,9 @@ def convert_frac(frac):
 
         expr_top = None
         if diff_op and upper_text.startswith('d'):
-            expr_top = latex2sympy(upper_text[1:])
+            expr_top = _parse_latex(upper_text[1:])
         elif partial_op and frac.upper.start.text == '\\partial':
-            expr_top = latex2sympy(upper_text[len('\\partial'):])
+            expr_top = _parse_latex(upper_text[len('\\partial'):])
         if expr_top:
             return sympy.Derivative(expr_top, wrt)
 

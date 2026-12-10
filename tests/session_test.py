@@ -147,3 +147,47 @@ def test_original_keyword_api_and_assignment_return_contract():
     assert all(isinstance(eq, sympy.Equality) for eq in raw)
     assert {eq.rhs for eq in raw} == {-2, 2}
     assert isinstance(session.evaluate("x==2"), sympy.Equality)
+
+
+def test_session_constructor_validation():
+    with pytest.raises(TypeError):
+        CalculatorSession(real="real")
+    with pytest.raises(ValueError):
+        CalculatorSession(max_sub_count=True)
+    with pytest.raises(ValueError):
+        CalculatorSession(max_sub_count=0)
+
+
+def test_nested_derivative_preserves_outer_fraction_style_and_values():
+    session = CalculatorSession()
+    parsed = session.latex2sympy(r"\dfrac{d\frac{\variable{a} x^2}{2}}{dx}", {"a": 3})
+    assert parsed.doit() == 3 * parsed.variables[0]
+    assert session.latex(sympy.Rational(1, 2)) == r"\dfrac{1}{2}"
+
+
+def test_compatible_textual_symbol_assumptions_and_float_spelling():
+    session = CalculatorSession()
+    assert session.latex2sympy(r"\variable{x}", {"x": "Symbol('theta', positive=True)"}) == sympy.Symbol("theta", positive=True)
+    assert session.latex2sympy(r"\variable{x}", {"x": "1.123456789123456789"}) == sympy.Float("1.123456789123456789")
+
+
+def test_solution_equations_keep_unknowns_even_if_session_has_definition():
+    session = CalculatorSession()
+    session.define("x", 2)
+    solutions = session.evaluate("x^2=4")
+    x = sympy.Symbol("x")
+    assert {eq.lhs for eq in solutions} == {x}
+    assert {eq.rhs for eq in solutions} == {-2, 2}
+    assert "x" in session.latex2latex("x^2=4")
+
+
+def test_redefining_matrix_clears_old_shape_and_symbol_keys():
+    session = CalculatorSession()
+    session.define("A", sympy.eye(2))
+    assert session.evaluate("A+A") == 2 * sympy.eye(2)
+    session.define("A", 3)
+    assert session.evaluate("A+A") == 6
+    assert not any(isinstance(key, sympy.MatrixSymbol) and key.name == "A" for key in session.variances)
+    session.define("A", sympy.eye(2))
+    session.latex2sympy(r"A=\begin{bmatrix}1&2\\3&4\end{bmatrix}")
+    assert session.evaluate("A") == sympy.Matrix([[1, 2], [3, 4]])

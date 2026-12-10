@@ -217,6 +217,8 @@ Session methods:
   `==` equality result contracts are unchanged.
 - `evaluate(tex, variable_values=None)` evaluates with session definitions,
   preserving list, tuple, dictionary and relational result structures.
+  Lists of solution equations retain their symbolic unknowns even if an
+  unknown already has a stored value.
   Definitions may refer to previous or later definitions. Substitution is
   bounded (default 16 rounds, configurable as `max_sub_count`); cycles or
   nonconvergent definitions raise an error.
@@ -230,7 +232,8 @@ Session methods:
   `positive`, `integer`, and `real`. Call with no assumptions to clear that symbol.
 - `var`, `variances`, `functions` and `assumptions` expose the session's state
   for integrations. Use `undefine(name)`, `set_variances(mapping)`,
-  or `reset()` to change it. Reset restores the initial default realness,
+  or `reset()` to change it; method calls, rather than direct dictionary
+  mutation, provide synchronization. Reset restores the initial default realness,
   built-in imaginary values and identity matrices.
 
 Names and parameters passed as strings use LaTeX symbol syntax. Each session

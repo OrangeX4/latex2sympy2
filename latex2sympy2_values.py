@@ -38,34 +38,50 @@ def coerce_placeholder(value):
     if len(value) > 10000:
         raise ValueError("Placeholder expression is too long")
     try:
-        tree = ast.parse(value.strip(), mode="eval")
+        source = value.strip()
+        tree = ast.parse(source, mode="eval")
     except SyntaxError as exc:
         raise ValueError("Invalid mathematical placeholder expression") from exc
     if sum(1 for _ in ast.walk(tree)) > 1000:
         raise ValueError("Placeholder expression is too complex")
-    result = _convert(tree.body)
+    result = _convert(tree.body, source)
     if not isinstance(result, (sympy.Basic, sympy.MatrixBase)):
         raise ValueError("Placeholder must produce a mathematical expression")
     return result
 
 
-def _convert(node):
+def _convert(node, source):
     if isinstance(node, ast.Constant) and type(node.value) in (int, float, complex):
+        if type(node.value) is float:
+            # Keep the actual decimal/scientific spelling, including values
+            # that would overflow Python's binary float.
+            return sympy.Float(ast.get_source_segment(source, node).replace("_", ""))
         return sympy.sympify(node.value)
     if isinstance(node, ast.Name):
         return _CONSTANTS[node.id] if node.id in _CONSTANTS else sympy.Symbol(node.id)
     if isinstance(node, ast.UnaryOp) and isinstance(node.op, (ast.UAdd, ast.USub)):
-        value = _convert(node.operand)
+        value = _convert(node.operand, source)
         return value if isinstance(node.op, ast.UAdd) else -value
     if isinstance(node, ast.BinOp) and type(node.op) in _OPERATIONS:
-        lhs, rhs = _convert(node.left), _convert(node.right)
+        lhs, rhs = _convert(node.left, source), _convert(node.right, source)
         if isinstance(node.op, ast.Pow) and rhs.is_Integer and abs(rhs) > 10000:
             raise ValueError("Placeholder exponent is too large")
         return _OPERATIONS[type(node.op)](lhs, rhs)
-    if isinstance(node, ast.Call) and isinstance(node.func, ast.Name) and not node.keywords:
+    if isinstance(node, ast.Call) and isinstance(node.func, ast.Name):
         name = node.func.id
         if name not in _FUNCTIONS:
             raise ValueError("Unsupported mathematical placeholder function")
+        allowed_keywords = (
+            {"real", "positive", "negative", "nonnegative", "nonpositive",
+             "integer", "rational", "irrational", "complex", "finite", "zero",
+             "nonzero", "even", "odd", "imaginary"} if name == "Symbol"
+            else {"evaluate"} if name in ("Add", "Mul", "Pow") else set()
+        )
+        kwargs = {}
+        for keyword in node.keywords:
+            if keyword.arg not in allowed_keywords or not isinstance(keyword.value, ast.Constant) or type(keyword.value.value) is not bool:
+                raise ValueError("Unsupported mathematical placeholder keyword")
+            kwargs[keyword.arg] = keyword.value.value
         if name in ("Matrix", "ImmutableMatrix") and (
             len(node.args) != 1 or not isinstance(node.args[0], (ast.List, ast.Tuple))
         ):
@@ -81,21 +97,21 @@ def _convert(node):
                     raise ValueError("Expected a numeric literal")
                 args.append(arg.value)
             elif isinstance(arg, (ast.List, ast.Tuple)) and name in ("Matrix", "ImmutableMatrix"):
-                args.append(_matrix_items(arg))
+                args.append(_matrix_items(arg, source))
             else:
-                args.append(_convert(arg))
+                args.append(_convert(arg, source))
         if name == "Pow" and len(args) == 2 and args[1].is_Integer and abs(args[1]) > 10000:
             raise ValueError("Placeholder exponent is too large")
         if name == "factorial" and len(args) == 1 and args[0].is_Integer and abs(args[0]) > 10000:
             raise ValueError("Placeholder factorial is too large")
         if name == "Float" and len(args) == 2 and args[1].is_Integer and not 1 <= args[1] <= 1000:
             raise ValueError("Unsupported floating-point precision")
-        return _FUNCTIONS[name](*args)
+        return _FUNCTIONS[name](*args, **kwargs)
     raise ValueError("Unsupported mathematical placeholder expression")
 
 
-def _matrix_items(node):
-    return [_matrix_items(item) if isinstance(item, (ast.List, ast.Tuple)) else _convert(item)
+def _matrix_items(node, source):
+    return [_matrix_items(item, source) if isinstance(item, (ast.List, ast.Tuple)) else _convert(item, source)
             for item in node.elts]
 
 
