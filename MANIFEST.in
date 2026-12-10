@@ -3,6 +3,6 @@ include LICENSE.txt
 include CHANGELOG.md
 include README.md
 include scripts/compile.sh
-include antlr-4.11.1-complete.jar
+include scripts/check-readme.py
 recursive-include latex2sympy2/gen *.interp *.tokens
 recursive-include tests *.py

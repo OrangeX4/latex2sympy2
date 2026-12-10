@@ -172,3 +172,49 @@ def test_explicit_and_subscripted_differentials(source, expected):
 def test_variable_scientific_notation(source, values, expected):
     calc = LatexCalculator()
     assert calc.execute(source, values) == expected
+
+
+def test_semantic_failure_after_assignment_rolls_back_prior_mutations():
+    calc = LatexCalculator()
+    calc.define("x", 7)
+    with pytest.raises(ValueError, match="orders differ"):
+        calc.execute(r"x=2;\frac{\partial^2}{\partial y^3}y")
+    assert calc.execute("x") == 7
+
+
+def test_same_instance_concurrent_operations_commit_independent_definitions():
+    calc = LatexCalculator()
+    def define(n):
+        return calc.execute(f"x_{{{n}}}={n}")
+    with ThreadPoolExecutor(max_workers=4) as pool:
+        assert list(pool.map(define, range(1, 9))) == list(range(1, 9))
+    assert calc.execute("x_1+x_8") == 9
+
+
+def test_strict_tex_script_tokens_ignore_whitespace():
+    calc = LatexCalculator()
+    assert calc.execute("4^ 26") == 96
+    assert calc.execute("x_ 22") == 2*sympy.Symbol("x_2")
+    assert calc.execute(r"\int x_ 1 dx_ 1") == sympy.Symbol("x_1")**2/2
+
+
+def test_relation_lists_resolve_but_solve_generated_lists_preserve_unknowns():
+    calc = LatexCalculator()
+    calc.define("x", 2)
+    x = sympy.Symbol("x")
+    for result in (calc.execute("x==2;x==3"), calc.resolve(calc.parse("x==2;x==3"))):
+        assert result == [sympy.Eq(2, 2, evaluate=False), sympy.Eq(2, 3, evaluate=False)]
+    solutions = calc.execute("x^2=4")
+    assert all(eq.lhs == x for eq in solutions)
+    assert {eq.rhs for eq in solutions} == {-2, 2}
+
+
+def test_matrix_powers_keep_matrix_semantics_inside_compound_expressions():
+    calc = LatexCalculator()
+    matrix = sympy.Matrix([[1, 2], [3, 4]])
+    calc.define("A", matrix)
+    assert calc.execute("A^2+A") == matrix**2 + matrix
+    assert calc.execute(r"\det(A^2)") == 4
+    assert calc.execute("A^{-1}") == matrix.inv()
+    assert calc.execute("-A") == -matrix
+    assert calc.execute(r"\frac{1}{A}") == matrix.inv()

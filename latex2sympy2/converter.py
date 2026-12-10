@@ -34,6 +34,7 @@ class SemanticConverter:
         self.state = state
         self.variable_values = {} if variable_values is None else dict(variable_values)
         self.assignments = assignments
+        self.solution_lists = []
 
     def convert(self, source):
         return self.convert_tree(self.parser.parse_tree(source, function_names=self.state.function_spellings))
@@ -82,6 +83,7 @@ class SemanticConverter:
                         values = sympy.solve(equation, sym)
                         for value in values:
                             result.append(sympy.Eq(sym, value, evaluate=False))
+                    self.solution_lists.append(result)
                     return result
                 else:
                     return sympy.Eq(lh, rh, evaluate=False)
@@ -355,7 +357,7 @@ class SemanticConverter:
         elif unary.SUB():
             tmp_convert_nested_unary = self.convert_unary(nested_unary)
             if tmp_convert_nested_unary.is_Matrix:
-                return self.mat_mul_flat(-1, tmp_convert_nested_unary, evaluate=False)
+                return self.mat_mul_flat(-1, tmp_convert_nested_unary)
             else:
                 if tmp_convert_nested_unary.func.is_Number:
                     return -tmp_convert_nested_unary
@@ -462,6 +464,8 @@ class SemanticConverter:
                 exponent = self.convert_atom(exp.atom())
             elif exp.expr():
                 exponent = self.convert_expr(exp.expr())
+            if not self.state.legacy and getattr(base, "is_Matrix", False):
+                return sympy.MatPow(base, exponent, evaluate=False)
             return sympy.Pow(base, exponent, evaluate=False)
         else:
             if hasattr(exp, 'comp'):
@@ -567,6 +571,8 @@ class SemanticConverter:
                     func_pow = self.convert_expr(supexpr.expr())
                 else:
                     func_pow = self.convert_atom(supexpr.atom())
+                if matrix_symbol is not None and not self.state.legacy:
+                    return sympy.MatPow(matrix_symbol, func_pow, evaluate=False)
                 return sympy.Pow(atom_symbol, func_pow, evaluate=False)
 
             return atom_symbol if not matrix_symbol else matrix_symbol
@@ -761,7 +767,10 @@ class SemanticConverter:
         expr_top = self.convert_expr(frac.upper)
         expr_bot = self.convert_expr(frac.lower)
         if expr_top.is_Matrix or expr_bot.is_Matrix:
-            return sympy.MatMul(expr_top, sympy.Pow(expr_bot, -1, evaluate=False), evaluate=False)
+            inverse = (sympy.MatPow(expr_bot, -1, evaluate=False)
+                       if expr_bot.is_Matrix and not self.state.legacy
+                       else sympy.Pow(expr_bot, -1, evaluate=False))
+            return sympy.MatMul(expr_top, inverse, evaluate=False)
         else:
             return sympy.Mul(expr_top, sympy.Pow(expr_bot, -1, evaluate=False), evaluate=False)
 

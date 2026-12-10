@@ -12,22 +12,22 @@ from .printer import LatexPrinter
 from .state import CalculatorState
 
 
-def _evaluate_result(result, substitutions, max_sub_count=16):
+def _evaluate_result(result, substitutions, max_sub_count=16, solution_lists=()):
     if isinstance(result, list):
         # Compound assignments historically return a list of solution
         # equations. Preserve their unknowns even when the same name already
         # has a session value, as the legacy latex2latex contract does.
-        if result and all(isinstance(x, sympy.Equality) for x in result):
+        if any(result is solutions for solutions in solution_lists):
             return result
-        return [_evaluate_result(x, substitutions, max_sub_count) for x in result]
+        return [_evaluate_result(x, substitutions, max_sub_count, solution_lists) for x in result]
     if isinstance(result, tuple):
-        return tuple(_evaluate_result(x, substitutions, max_sub_count) for x in result)
+        return tuple(_evaluate_result(x, substitutions, max_sub_count, solution_lists) for x in result)
     if isinstance(result, dict):
-        return {k: _evaluate_result(v, substitutions, max_sub_count) for k, v in result.items()}
+        return {k: _evaluate_result(v, substitutions, max_sub_count, solution_lists) for k, v in result.items()}
     if isinstance(result, sympy.core.relational.Relational):
         return result.func(
-            _evaluate_result(result.lhs, substitutions, max_sub_count),
-            _evaluate_result(result.rhs, substitutions, max_sub_count),
+            _evaluate_result(result.lhs, substitutions, max_sub_count, solution_lists),
+            _evaluate_result(result.rhs, substitutions, max_sub_count, solution_lists),
             evaluate=False,
         )
     if isinstance(result, (sympy.Basic, sympy.MatrixBase)):
@@ -152,13 +152,13 @@ class LatexCalculator:
                 self._printer.fraction_style = fraction_style
                 raise
 
-    def _convert(self, tex, variable_values=None, *, assignments=True, pure=False):
+    def _convert(self, tex, variable_values=None, *, assignments=True, pure=False, with_provenance=False):
         state = self._state.copy() if pure else self._state
         converter = SemanticConverter(self._parser, state, variable_values, assignments=assignments)
         result = converter.convert(tex)
         if not pure:
             self._printer.observe(tex)
-        return result
+        return (result, tuple(converter.solution_lists)) if with_provenance else result
 
     def parse(self, tex, variable_values=None):
         """Pure mathematical conversion; single and double equals both yield Eq."""
@@ -177,11 +177,13 @@ class LatexCalculator:
                            if getattr(key, "name", None) not in names}
             return _evaluate_result(expr, definitions, self.max_sub_count)
 
+    def _execute_result(self, tex, variable_values):
+        result, solution_lists = self._convert(tex, variable_values, with_provenance=True)
+        return _evaluate_result(result, self._state.variances, self.max_sub_count, solution_lists)
+
     def execute(self, tex, variable_values=None):
         """Execute calculator input, applying assignments and evaluating definitions."""
-        return self._run(lambda: _evaluate_result(
-            self._convert(tex, variable_values), self._state.variances, self.max_sub_count
-        ))
+        return self._run(lambda: self._execute_result(tex, variable_values))
 
     evaluate = execute
 
@@ -193,9 +195,7 @@ class LatexCalculator:
 
     def calculate(self, tex, variable_values=None):
         """Execute and render in one transaction."""
-        return self._run(lambda: self._printer.render(_evaluate_result(
-            self._convert(tex, variable_values), self._state.variances, self.max_sub_count
-        )))
+        return self._run(lambda: self._printer.render(self._execute_result(tex, variable_values)))
 
     latex2latex = calculate
 

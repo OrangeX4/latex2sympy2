@@ -35,7 +35,7 @@ class MathErrorListener(ErrorListener):
             reason = "I expected something else here"
         elif msg.startswith("mismatched"):
             names = PSParser.literalNames
-            expected = [names[i] for i in e.getExpectedTokens() if 0 <= i < len(names)] if e else []
+            expected = [str(names[i]) for i in e.getExpectedTokens() if 0 <= i < len(names) and names[i] is not None] if e else []
             reason = "I expected one of these: " + " ".join(expected) if expected and len(expected) < 10 else "I expected something else here"
         else:
             reason = "I don't understand this"

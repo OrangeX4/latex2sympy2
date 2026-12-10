@@ -6,7 +6,7 @@ here = path.abspath(path.dirname(__file__))
 
 setup(
     name="latex2sympy2",
-    version="1.10.0",
+    version="2.0.0.dev0",
     description='Convert latex to sympy with ANTLR and support Matrix, Linear Algebra and CAS functions.',
     long_description_content_type='text/markdown',
     long_description=open(path.join(here, "README.md"), encoding='utf-8').read(),
@@ -32,6 +32,7 @@ setup(
         'Programming Language :: Python :: 3.9',
         'Programming Language :: Python :: 3.10',
         'Programming Language :: Python :: 3.12',
+        'Programming Language :: Python :: 3.13',
         'Programming Language :: Python :: 3.14',
     ],
     python_requires=">=3.9",

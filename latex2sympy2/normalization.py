@@ -243,8 +243,8 @@ def normalize_tex_tokens(text):
         end = _matching_brace(text, match.end() - 1)
         if end is None:
             break
-        output.append(re.sub(r"(?<!\\)([\^_])([A-Za-z0-9])", r"\1{\2}", text[start:match.start()]))
+        output.append(re.sub(r"(?<!\\)([\^_])\s*([A-Za-z0-9])", r"\1{\2}", text[start:match.start()]))
         output.append(text[match.start():end + 1])
         start = end + 1
-    output.append(re.sub(r"(?<!\\)([\^_])([A-Za-z0-9])", r"\1{\2}", text[start:]))
+    output.append(re.sub(r"(?<!\\)([\^_])\s*([A-Za-z0-9])", r"\1{\2}", text[start:]))
     return "".join(output)
