@@ -4,17 +4,21 @@ Convert LaTeX mathematical expressions to SymPy, calculate with them, and render
 
 ## Installation
 
-The currently released stable version is [1.10.0 on PyPI](https://pypi.org/project/latex2sympy2/1.10.0/):
+For the v2 release described in this README, install version 2.0.0 from PyPI:
 
 ```sh
-pip install latex2sympy2==1.10.0
+pip install latex2sympy2==2.0.0
 ```
 
-This README describes the **v2 development API**. Until v2 is released, install it from a checkout of the development source:
+If you are developing from a source checkout, or the package index has not yet
+received the new release, install directly from the checkout:
 
 ```sh
 python -m pip install -e .
 ```
+
+The previous stable version is [1.10.0](https://pypi.org/project/latex2sympy2/1.10.0/).
+See the migration guide below before moving an existing integration to v2.
 
 The parser is generated using ANTLR's Python 3 target. The installed package uses Python and SymPy; Java and a native compiler are not needed to use it.
 

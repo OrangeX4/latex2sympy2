@@ -1,6 +1,6 @@
 # Changelog
 
-## 2.0.0 (development)
+## 2.0.0
 
 - Replace context-local/global switching with an explicit instance-owned parser, converter, calculator state and printer.
 - Make LatexCalculator the primary API, with pure parse, transactional execute, resolve, render, calculate and detached read-only state snapshots.
