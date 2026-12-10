@@ -7,6 +7,10 @@ on:
         description: "Existing GitHub release version (for example 1.9.2)"
         type: string
         required: true
+      publish:
+        description: "Actually upload to PyPI (leave unchecked to verify release only)"
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -73,6 +77,7 @@ jobs:
           path: dist/
           if-no-files-found: error
   publish:
+    if: inputs.publish
     needs: build
     runs-on: ubuntu-latest
     environment: pypi
