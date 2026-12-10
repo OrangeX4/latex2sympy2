@@ -1,5 +1,15 @@
 # Changelog
 
+## 2.0.0 (development)
+
+- Replace context-local/global switching with an explicit instance-owned parser, converter, calculator state and printer.
+- Make LatexCalculator the primary API, with pure parse, transactional execute, resolve, render, calculate and detached read-only state snapshots.
+- Use strict full-input and single-token TeX syntax by default in the new class; preserve permissive legacy compatibility facade and CalculatorSession.
+- Move the implementation and generated ANTLR Python 3 parser into a namespaced package.
+- Add explicit complex operators/degree phasors, subscripted differentials and variable scientific notation, selectively adapted from MIT-licensed upstream.
+- Preserve solve-result provenance while resolving ordinary equation lists; fix matrix powers, inverse and negation in compound expressions.
+- Document migration, compatibility choices, original contributor attribution and the distinction between calculation and pure parsing.
+
 ## 1.10.0
 
 - Add isolated calculator sessions with persistent definitions, bounded dynamic substitution, assumptions and symbolic custom functions.

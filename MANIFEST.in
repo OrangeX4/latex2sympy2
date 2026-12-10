@@ -1,0 +1,8 @@
+include PS.g4
+include LICENSE.txt
+include CHANGELOG.md
+include README.md
+include scripts/compile.sh
+include scripts/check-readme.py
+recursive-include latex2sympy2/gen *.interp *.tokens
+recursive-include tests *.py

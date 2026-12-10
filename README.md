@@ -1,319 +1,240 @@
-![Logo](https://picgo-1258602555.cos.ap-nanjing.myqcloud.com/icon.png)
+# latex2sympy2
 
-# [latex2sympy2](https://github.com/OrangeX4/latex2sympy2)
-
-## About
-
-`latex2sympy2` parses **LaTeX math expressions** and converts it into the equivalent **SymPy form**. The latex2sympy2 is adapted from [augustt198/latex2sympy](https://github.com/augustt198/latex2sympy) and [purdue-tlt / latex2sympy](https://github.com/purdue-tlt/latex2sympy).
-
-This project is a part of a VS Code extension called [Latex Sympy Calculator](https://marketplace.visualstudio.com/items?itemName=OrangeX4.latex-sympy-calculator). It is designed for providing people writing in latex or markdown a ability to calculate something when writing math expression.
-
-[ANTLR](http://www.antlr.org/) is used to generate the parser.
-
-## Features
-
-* **Arithmetic:** Add (+), Sub (-), Dot Mul (·), Cross Mul (×), Frac (/), Power (^), Abs (|x|), Sqrt (√), etc...
-* **Alphabet:** a - z, A - Z, α - ω, Subscript (x_1), Accent Bar(ā), etc...
-* **Common Functions:** gcd, lcm, floor, ceil, max, min, log, ln, exp, sin, cos, tan, csc, sec, cot, arcsin, sinh, arsinh, etc...
-* **Funcion Symbol:** f(x), f(x-1,), g(x,y), etc...
-* **Calculous:** Limit ($lim_{n\to\infty}$), Derivation ($\frac{d}{dx}(x^2+x)$), Integration ($\int xdx$), etc...
-* **Linear Algebra:** Matrix, Determinant, Transpose, Inverse, Elementary Transformation, etc...
-* **Other:** Binomial...
-
-**NOTICE:** It will do some irreversible calculations when converting determinants, transposed matrixes and elementary transformations...
+Convert LaTeX mathematical expressions to SymPy, calculate with them, and render the result as LaTeX. The library is the backend of [Latex Sympy Calculator for VS Code](https://marketplace.visualstudio.com/items?itemName=OrangeX4.latex-sympy-calculator).
 
 ## Installation
 
-```
-pip install latex2sympy2
-```
+The currently released stable version is [1.10.0 on PyPI](https://pypi.org/project/latex2sympy2/1.10.0/):
 
-**Requirements:** `sympy` and `antlr4-python3-runtime` packages.
-
-## Usage
-
-### Basic
-
-In Python:
-
-```python
-from latex2sympy2 import latex2sympy, latex2latex
-
-tex = r"\frac{d}{dx}(x^{2}+x)"
-# Or you can use '\mathrm{d}' to replace 'd'
-latex2sympy(tex)
-# => "Derivative(x**2 + x, x)"
-latex2latex(tex)
-# => "2 x + 1"
+```sh
+pip install latex2sympy2==1.10.0
 ```
 
-### Examples
+This README describes the **v2 development API**. Until v2 is released, install it from a checkout of the development source:
 
-|LaTeX|Converted SymPy|Calculated Latex|
-|-----|-----|---------------|
-|`x^{3}` $x^{3}$| `x**3`|`x^{3}` $x^{3}$|
-|`\frac{d}{dx} tx` $\frac{d}{dx}tx$|`Derivative(x*t, x)`|`t` $t$|
-|`\sum_{i = 1}^{n} i` $\sum_{i = 1}^{n} i$|`Sum(i, (i, 1, n))`|`\frac{n \left(n + 1\right)}{2}` $\frac{n \left(n + 1\right)}{2}$|
-|`\int_{a}^{b} \frac{dt}{t}`|`Integral(1/t, (t, a, b))`|`-\log{(a)} + \log{(b)}` $-\log{(a)} + \log{(b)}$|
-|`(2x^3 - x + z)|_{x=3}` $(2x^3 - x + z)\|_{x=3}$|`z + 51`| `z + 51` $z + 51$ |
-
-If you want to read the math formula, you can click [GitNotes](https://notes.orangex4.cool/?git=github&github=OrangeX4/latex2sympy).
-
-### Solve Equation
-
-``` latex
-# Before
-x + y = 1
-
-# After
-[ y = 1 - x, \  x = 1 - y]
+```sh
+python -m pip install -e .
 ```
 
-### Eval At
+The parser is generated using ANTLR's Python 3 target. The installed package uses Python and SymPy; Java and a native compiler are not needed to use it.
 
-``` latex
-# Before
-(x+2)|_{x=y+1}
-
-# After
-y + 3
-```
-
-### Matrix
-
-#### Identity matrix
-
-```
-tex = r"\bm{I}_3"
-latex2sympy(tex)
-# => "Matrix([[1, 0, 0], [0, 1, 0], [0, 0, 1]])"
-```
-
-#### Determinant
-
-``` python
-from latex2sympy2 import latex2sympy
-
-tex = r"\begin{vmatrix} x & 0 & 0 \\ 0 & x & 0 \\ 0 & 0 & x \end{vmatrix}"
-latex2sympy(tex)
-# => "x^{3}"
-```
-
-#### Transpose
-
-``` python
-from latex2sympy2 import latex2sympy
-
-tex = r"\begin{pmatrix} 1 & 2 & 3 \\ 4 & 5 & 6 \\ 7 & 8 & 9 \end{pmatrix}^T"
-# Or you can use "\begin{pmatrix}1&2&3\\4&5&6\\7&8&9\end{pmatrix}'"
-latex2sympy(tex)
-# => "Matrix([[1, 4, 7], [2, 5, 8], [3, 6, 9]])"
-```
-
-#### Elementary Transformation
-
-``` python
-from latex2sympy2 import latex2sympy
-
-matrix = r'''
-    \begin{pmatrix}
-        1 & 2 & 3 \\ 
-        4 & 5 & 6 \\
-        7 & 8 & 9 \\ 
-    \end{pmatrix}
-'''
-
-# Scale the row with grammar "\xrightarrow{kr_n}"
-tex = matrix + r'\xrightarrow{3r_1}'
-latex2sympy(tex)
-# => "Matrix([[3, 6, 9], [4, 5, 6], [7, 8, 9]])"
-
-# Swap the cols with grammar "\xrightarrow{c_1<=>c_2}"
-# Of course, you can use "\leftrightarrow" to replace "<=>" 
-tex = matrix + r'\xrightarrow{c_1<=>c_2}'
-latex2sympy(tex)
-# => "Matrix([[2, 1, 3], [5, 4, 6], [8, 7, 9]])"
-
-# Scale the second row and add it to the first row
-# with grammar "\xrightarrow{r_1+kr_2}"
-tex = matrix + r'\xrightarrow{r_1+kr_2}'
-latex2sympy(tex)
-# => "Matrix([[4*k + 1, 5*k + 2, 6*k + 3], [4, 5, 6], [7, 8, 9]])"
-
-# You can compose the transform with comma ","
-# and grammar "\xrightarrow[4r_3]{2r_1, 3r_2}"
-# Remember the priority of "{}" is higher than "[]"
-tex = matrix + r'\xrightarrow[4r_3]{2r_1, 3r_2}'
-latex2sympy(tex)
-# => "Matrix([[2, 4, 6], [12, 15, 18], [28, 32, 36]])"
-```
-
-### Variances
-
-``` python
-from latex2sympy2 import latex2sympy, variances, var, set_variances
-
-# Assign x a value of 1
-latex2sympy(r"x = 1")
-
-# Assign x a matrix symbol with dimension of n x m
-latex2sympy(r"x \in \mathbb{R}^{n \times m}")
-
-# Calculate x + y
-latex2sympy(r"x + y")
-# => "y + 1"
-
-# Get all variances
-print(variances)
-# => "{x: 1}"
-
-# Get variance of "x"
-print(var["x"])
-# => "1"
-
-# Reset all variances
-set_variances({})
-latex2sympy(r"x + y")
-# => "x + y"
-```
-
-### Complex Number Support
-
-``` python
-from latex2sympy2 import set_real
-
-set_real(False)
-```
-
-
-## Independent calculator sessions
-
-Use a session for independent documents, integrations, or concurrent calculations:
-
-```python
-from latex2sympy2 import CalculatorSession
-
-calc = CalculatorSession()
-calc.define("x", "3")
-calc.define("y", "x+1")
-assert calc.evaluate("y") == 4
-
-calc.define("x", "5")
-assert calc.evaluate("y") == 6  # dependent definitions remain symbolic
-
-calc.define_function("f", ["t"], "t^2+1")
-assert calc.evaluate("f(2+3)") == 26
-calc.set_assumptions("n", positive=True, integer=True)
-print(calc.latex2latex(r"\sqrt{n^2}"))  # n
-
-other = CalculatorSession()
-assert "x" not in other.var
-```
-
-Session methods:
-
-- `latex2sympy(tex, variable_values=None)` parses an expression without evaluating
-  stored definitions. The legacy `=` assignment, compound solve list and
-  `==` equality result contracts are unchanged.
-- `evaluate(tex, variable_values=None)` evaluates with session definitions,
-  preserving list, tuple, dictionary and relational result structures.
-  Lists of solution equations retain their symbolic unknowns even if an
-  unknown already has a stored value.
-  Definitions may refer to previous or later definitions. Substitution is
-  bounded (default 16 rounds, configurable as `max_sub_count`); cycles or
-  nonconvergent definitions raise an error.
-- `latex2latex(tex, variable_values=None)` evaluates and prints LaTeX, and
-  `latex(expr)` prints an existing SymPy object using the session's fraction style.
-- `define(name, expression)` stores a LaTeX expression, numeric value or SymPy
-  object; `define_function(name, parameters, expression)` creates a symbolic
-  SymPy Lambda, not executable Python code.
-- `set_real(value)` sets the default symbol assumption. `set_assumptions(name,
-  **assumptions)` supports Boolean mathematical assumptions such as
-  `positive`, `integer`, and `real`. Call with no assumptions to clear that symbol.
-- `var`, `variances`, `functions` and `assumptions` expose the session's state
-  for integrations. Use `undefine(name)`, `set_variances(mapping)`,
-  or `reset()` to change it; method calls, rather than direct dictionary
-  mutation, provide synchronization. Reset restores the initial default realness,
-  built-in imaginary values and identity matrices.
-
-Names and parameters passed as strings use LaTeX symbol syntax. Each session
-owns its state, with serialized operations on the same session and independent
-concurrent operation across sessions. Failed operations restore state. Module
-functions and their legacy global state remain available for existing callers;
-use a session for isolation.
-
-### Presentation normalization and placeholders
-
-The parser accepts whole-expression math wrappers `\( ... \)`, `\[ ... \]`,
-balanced `\boxed{...}` and `\fbox{...}`, common TeX style and spacing
-commands, and nested function arguments. Boxes embedded in an expression keep
-their grouping; the parser does not extract only the final box or discard
-neighboring math. Math semantics such as implicit multiplication, assignments,
-list syntax, case-sensitive identifiers, and unit symbols remain unchanged.
-
-The calculator also accepts single-token TeX fractions (e.g. `\frac12`,
-`\frac{a+b}2`), `\sfrac{1}{2}`, and simple numeric siunitx literals such as
-`\num{1.2e3}`. The numeric macro supports signed decimal and scientific
-notation, not locale-specific separators, uncertainty notation or optional
-formatting arguments; unsupported forms are explicitly rejected instead of
-being interpreted as variable products.
-
-Higher and mixed partial derivatives require matching numerator/denominator
-orders and an explicit expression, for example `\frac{\partial^2}{\partial x^2}x^3`
-or `\frac{\partial^2}{\partial x\partial y}x^2y^3`. Parenthesized denominators
-are accepted. A bare derivative operator without a mathematical operand, or
-an order mismatch, remains an error. The original reporter's unmatched
-parentheses must still be corrected; the parser's lowercase `e` is reserved
-for Euler's constant, so use another symbol for a physical charge.
-
-Pass actual SymPy objects or numeric values through `variable_values`, for example:
+## Quick start
 
 ```python
 import sympy
-calc.evaluate(r"2\variable{x}", {"x": sympy.Rational(1, 3)})
+from latex2sympy2 import LatexCalculator
+
+calc = LatexCalculator()
+x = sympy.Symbol("x")
+
+# Parse mathematics without changing calculator state.
+assert calc.parse("x=2") == sympy.Eq(x, 2)
+assert "x" not in calc.variables
+
+# Execute calculator input. A single equals sign assigns a simple variable.
+assert calc.execute("x=2") == 2
+assert calc.execute("x+3") == 5
+
+# Convert, resolve definitions, and print a result.
+assert calc.calculate(r"\frac{x}{3}") == r"\frac{2}{3}"
+
+# Another calculator has independent state.
+other = LatexCalculator()
+assert other.execute("x+3") == x+3
 ```
 
-For compatibility, textual values such as `"3/2"`, `"sqrt(2)"`, and
-`"Matrix([[1, 2], [3, 4]])"` use a restricted mathematical grammar. The grammar
-does not evaluate Python code or accept arbitrary calls. Construct more complex
-expressions as SymPy objects and pass those directly.
+### Parse, execute, resolve, render
 
-### Design references
+These operations intentionally have different semantics:
 
-Independent calculator state, bounded substitution and mathematical definitions
-are inspired by [OrangeX4/typst-sympy-calculator](https://github.com/OrangeX4/typst-sympy-calculator)
-(`TypstCalculator.py`). Presentation-only boxed normalization and independent
-conversion configuration draw on the MIT-licensed
-[huggingface/latex2sympy2_extended](https://github.com/huggingface/latex2sympy2_extended)
-(commit `02999f5d79ec772a2445f3e5d4b02c57a8078022`), including its fraction-shorthand idea (the upstream helper references [hendrycks/math](https://github.com/hendrycks/math)); our token-aware implementation is independent. This is a selective adaptation,
-not a wholesale merge. We deliberately do not import answer-extraction, unit
-stripping, lowercase conversion, default mixed-fraction reinterpretation,
-or different assignment/set semantics. The original MIT license is retained.
+| Operation | Meaning |
+| --- | --- |
+| `parse(source, variable_values=None)` | Convert LaTeX to SymPy without changing definitions or printer settings. Both `=` and `==` produce equations. |
+| `execute(source, variable_values=None)` | Execute calculator input, apply assignments and resolve definitions. |
+| `resolve(expr, *, exclude=())` | Resolve definitions and evaluate an existing SymPy expression; optionally leave specified mathematical unknowns unsubstituted. |
+| `render(expr)` | Convert a SymPy result into LaTeX using this calculator's fraction style. |
+| `calculate(source, variable_values=None)` | Execute and render in one transaction. |
 
-## Parser conventions
+The returned values are normal SymPy objects or the established list, tuple, and dictionary result structures. Parsing preserves unevaluated expressions where the existing converter supports them; some operations, such as determinants, necessarily perform mathematical computation during conversion.
 
-The parser keeps assignment and equality separate: `x = 2` assigns a value, while
-`x == 2` or `x \equiv 2` creates a SymPy equation. Compound assignments, such
-as `x^2 = 4`, return a list of solution equations. This is the existing calculator
-API, not a general-purpose answer-normalization policy.
+For calculator compatibility, `execute("x=2")` defines a simple symbol, `execute("x^2=4")` returns a list of solution equations, and explicit equality (`x==2` or `x\equiv2`) creates a SymPy relation. Solution lists retain their unknowns even when a symbol with the same name has a stored value. Use pure `parse` and SymPy's dedicated solver for explicit solves.
 
-Accented symbols retain their LaTeX spelling as their SymPy names, for example
-`Symbol(r"\overline{x}")`. Both `\binom{n}{k}` and TeX's
-`{n \choose k}` notation are supported. Fractions and products may be unevaluated
-SymPy expressions; use `simplify` or `.doit()` if evaluation is desired.
+```python
+import sympy
+from latex2sympy2 import LatexCalculator
 
-For development, install the package and run the full test suite:
+calc = LatexCalculator()
+calc.define("x", 3)
+calc.define("y", 4)
+
+x = sympy.Symbol("x")
+equation = calc.parse("x+y=6")
+assert sympy.solve(calc.resolve(equation, exclude=(x,)), x) == [2]
+assert {eq.rhs for eq in calc.execute("x^2=4")} == {-2, 2}
+```
+
+## Definitions and assumptions
+
+Definitions belong to the instance, not a process-global dictionary. A definition can refer to other variables, including variables defined later. Changes to a dependency are reflected in subsequent calculations.
+
+```python
+import sympy
+from latex2sympy2 import LatexCalculator
+
+calc = LatexCalculator()
+calc.define("x", "3")
+calc.define("y", "x+1")
+assert calc.execute("y") == 4
+
+calc.define("x", 5)
+assert calc.execute("y") == 6
+
+calc.define_function("f", ["t"], "t^2+1")
+assert calc.execute("f(2+3)") == 26
+
+calc.set_assumptions("n", positive=True, integer=True)
+assert calc.execute(r"\sqrt{n^2}") == sympy.Symbol("n", positive=True, integer=True)
+
+calc.undefine("f")
+calc.reset()
+assert "x" not in calc.variables and "f" not in calc.functions
+```
+
+- `define(name, expression)`: store a LaTeX expression, numeric value, or SymPy object.
+- `define_function(name, parameters, expression)`: define a mathematical SymPy Lambda. Compound and nested arguments are supported; no Python code is executed.
+- `set_default_real(True | False | None)`: set the default assumption for ordinary symbols. `None` means unspecified.
+- `set_assumptions(name, **facts)`: set Boolean mathematical assumptions for a named symbol. Call with no facts to clear them. A more specific symbol assumption takes precedence over the default when it determines realness.
+- `undefine(name)`: remove that variable, function and its assumptions.
+- `reset()`: restore initial defaults, including imaginary aliases and built-in identity matrices.
+
+Names and parameters use LaTeX symbol syntax. Dynamic substitution is bounded by `max_sub_count` (default 16, range 1–100); cyclic or nonconvergent definitions raise an error.
+
+Read state through the detached, read-only mappings `variables` (name to value), `bindings` (SymPy symbol to value), `functions`, and `assumptions`. Mutating a matrix retrieved from a snapshot cannot change the calculator. Use methods for changes. Operations on the same instance are synchronized and recover their previous state when an operation fails; independent instances can calculate concurrently without sharing state.
+
+## Mathematical notation
+
+The calculator supports arithmetic and exact fractions, Greek and accented symbols, powers/subscripts, common functions, sums, products, limits, differentiation and integration, matrices, determinants, transpose and matrix operations. It also accepts presentational wrappers, including balanced boxes, display delimiters and common spacing or style commands.
+
+```python
+import sympy
+from latex2sympy2 import LatexCalculator
+
+calc = LatexCalculator()
+
+assert calc.execute(r"\frac12") == sympy.Rational(1, 2)
+assert calc.execute(r"\sfrac{1}{2}") == sympy.Rational(1, 2)
+assert calc.execute(r"\num{1.2e3}") == 1200
+assert calc.execute(r"\boxed{\frac{1}{2}}") == sympy.Rational(1, 2)
+assert calc.execute(r"\int x_1 dx_1") == sympy.Symbol("x_1")**2/2
+assert calc.execute(r"\frac{\partial^2}{\partial x^2}x^3") == 6*sympy.Symbol("x")
+
+calc.define("A", sympy.Matrix([[1, 2], [3, 4]]))
+assert calc.execute(r"\det(A)") == -2
+assert calc.execute("A+A") == sympy.Matrix([[2, 4], [6, 8]])
+```
+
+Single-token TeX fractions such as `\frac{a+b}2` are supported. The numeric siunitx macro accepts signed decimal and scientific notation; uncertain numbers, locale-specific separators, optional formatting arguments and unit expressions are not guessed. Higher and mixed partial derivatives require matching orders and an explicit operand.
+
+### Explicit complex and scientific notation
+
+```python
+import sympy
+from latex2sympy2 import LatexCalculator
+
+calc = LatexCalculator()
+
+assert calc.execute(r"\operatorname{conj}(3+4\imaginaryI)") == 3-4*sympy.I
+assert calc.execute(r"\operatorname{re}(3+4I)") == 3
+assert calc.execute(r"\operatorname{im}(3+4I)") == 4
+assert calc.execute(r"\operatorname{arg}(1+I)") == sympy.pi/4
+
+polar = calc.execute(r"50\angle60\degree")
+assert sympy.simplify(sympy.expand_complex(polar)-(25+25*sympy.sqrt(3)*sympy.I)) == 0
+
+assert calc.execute(r"\variable{a}E\variable{b}", {"a": 2, "b": 3}) == 2000
+```
+
+Explicit `\imaginaryI` and `\imaginaryJ`, complex operators, degree phasors and `\differentialD` are supported without redefining the historical meanings of `e`, `I` or plain `\angle`. Bare symbols remain mathematical symbols, not units. A separate dimensional/unit mode is intentionally deferred: automatic reinterpretation of ordinary variables would be incompatible with calculator input.
+
+### Placeholders
+
+```python
+import sympy
+from latex2sympy2 import LatexCalculator
+
+calc = LatexCalculator()
+assert calc.execute(r"2\variable{x}", {"x": sympy.Rational(1, 3)}) == sympy.Rational(2, 3)
+assert calc.execute(r"\variable{x}", {"x": "sqrt(2)"}) == sympy.sqrt(2)
+```
+
+Use actual SymPy objects or numbers whenever possible. Mathematical strings allow a restricted arithmetic grammar and selected SymPy constructors; they do not allow arbitrary Python calls. Placeholder names are application identifiers and are preserved verbatim.
+
+## Strict syntax and compatibility
+
+The v2 calculator consumes the full mathematical input, rather than accepting only a valid prefix. It also applies TeX's single-token subscript and superscript rules to unbraced tokens: `x_22` means `x_2*2`, and `4^26^2` means `4^2*6^2`. Write `x_{22}` or `4^{26}` for multiple-character indices or powers.
+
+```python
+import sympy
+from latex2sympy2 import LatexCalculator, CalculatorSession
+
+assert LatexCalculator().execute("4^26^2") == 576
+assert LatexCalculator().execute("x_22") == 2*sympy.Symbol("x_2")
+assert CalculatorSession().parse("x_22") == sympy.Symbol("x_{22}")
+assert LatexCalculator(strict_tex_tokens=False).parse("x_22") == sympy.Symbol("x_{22}")
+```
+
+Strict full-input validation and TeX token normalization can be disabled independently with `strict=False` and `strict_tex_tokens=False`. The 1.10 `CalculatorSession` compatibility class defaults to both permissive policies.
+
+### Migration from 1.x
+
+| Old interface | Recommended v2 interface |
+| --- | --- |
+| `latex2sympy(source)` | `calc.parse(source)` for pure conversion, or `calc.latex2sympy(source)` for the historical raw assignment behavior |
+| `latex2latex(source)` | `calc.calculate(source)` |
+| `latex(expr)` | `calc.render(expr)` |
+| `set_real(value)` | `calc.set_default_real(value)` |
+| `var`, `variances` | `calc.variables`, `calc.bindings` (read-only snapshots) |
+| Mutate the global definition table | `calc.define(...)`, `calc.undefine(...)`, `calc.reset()` |
+| `set_variances({})` | `calc.set_variances({})` if an entirely empty binding table is needed, or `calc.reset()` to restore built-ins |
+
+The module-level functions and globals remain a **deprecated compatibility facade**. They retain the legacy permissive parsing, assignment and rendering semantics, but are not the implementation of the v2 calculator class and are not recommended for concurrent use. No module-level state swapping or context-local variable is required for the instance API.
+
+`CalculatorSession` remains available, now built on the same explicit instance architecture. Its previous `latex2sympy`, `evaluate`, `latex2latex`, `latex`, `set_real`, `var` and `variances` names remain compatibility aliases; direct mutation of state dictionaries is no longer supported. Internal generated parser modules live in the `latex2sympy2.gen` namespace.
+
+## Architecture and development
+
+- `latex2sympy2.parser.LatexParser`: syntax-only parser, fresh ANTLR objects per call, immutable parser options.
+- `latex2sympy2.converter.SemanticConverter`: converts the syntax tree to SymPy with an explicit state and per-operation placeholder mapping.
+- `latex2sympy2.calculator.LatexCalculator`: owns state, definitions, assumptions, functions and transactional evaluation.
+- `latex2sympy2.printer.LatexPrinter`: independent rendering state.
+- `latex2sympy2.state`: explicit internal state model; not a process-wide singleton.
+
+Run the full test suite:
 
 ```sh
 python -m pip install -e . pytest
 python -m pytest -q
 ```
 
-## Contributing
+To regenerate the Python 3 parser after editing `PS.g4`, use a Java runtime and the official ANTLR 4.11.1 generator JAR (included in the Git repository):
 
-If you want to add a new grammar, you can fork the code from [OrangeX4/latex2sympy](https://github.com/OrangeX4/latex2sympy2).
+```sh
+sh scripts/compile.sh
+```
 
-* To modify parser grammar, view the existing structure in `PS.g4`.
-* To modify the action associated with each grammar, look into `latex2sympy2.py`.
+Set `JAVA` or `ANTLR_JAR` to select a different Java executable or a copy of the same generator JAR. Normal package installation uses checked-in generated Python files.
 
-Contributors are welcome! Feel free to open a pull request or an issue.
+## Credits and upstream design
+
+This MIT-licensed project derives from [augustt198/latex2sympy](https://github.com/augustt198/latex2sympy) and [purdue-tlt/latex2sympy](https://github.com/purdue-tlt/latex2sympy). The instance architecture, bounded substitution and definitions draw on [OrangeX4/typst-sympy-calculator](https://github.com/OrangeX4/typst-sympy-calculator). Balanced boxes, presentation normalization and shorthand-fraction ideas draw on the MIT-licensed [huggingface/latex2sympy2_extended](https://github.com/huggingface/latex2sympy2_extended) (commit `02999f5`), including its reference to [hendrycks/math](https://github.com/hendrycks/math).
+
+v2 selectively adapts explicit upstream notation, using the original Python/SymPy architecture:
+
+- [80e11ab](https://github.com/purdue-tlt/latex2sympy/commit/80e11ab): single-token TeX super/subscripts with placeholder-name preservation.
+- [22a38a7](https://github.com/purdue-tlt/latex2sympy/commit/22a38a7): variable scientific notation.
+- [6d36fd2](https://github.com/purdue-tlt/latex2sympy/commit/6d36fd2) and [05cdef5](https://github.com/purdue-tlt/latex2sympy/commit/05cdef5): explicit differentials and subscripted variables.
+- [8131ce6](https://github.com/purdue-tlt/latex2sympy/commit/8131ce6) and [a02f792](https://github.com/purdue-tlt/latex2sympy/commit/a02f792): explicit complex notation and conjugates.
+
+The upstream native C++/JSON backend, default positive-real symbols, different equation semantics, aggressive answer extraction and implicit unit reinterpretation are not imported. This preserves ordinary calculator semantics, optional assumptions, and platform-independent wheels.
+
+See [CHANGELOG.md](CHANGELOG.md) for release history and [LICENSE.txt](LICENSE.txt) for licensing.
