@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 1.10.0
 
 - Add isolated calculator sessions with persistent definitions, bounded dynamic substitution, assumptions and symbolic custom functions.
 - Correct nested function arguments without changing historical top-level comma handling.
